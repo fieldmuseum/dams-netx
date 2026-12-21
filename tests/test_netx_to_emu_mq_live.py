@@ -1,33 +1,30 @@
-'''Test calls to RabbitMQ'''
+'''Publish to a real RabbitMQ (TEST settings in .env). Run with:  pytest -m live'''
 
 import json
-import pytest
 import pika
-from netx_to_emu_mq import publish_to_rabbitmq, rmq_host, rmq_port, rmq_que, rmq_cred
+import pytest
+from utils import rabbit_tools as ur
 
-@pytest.fixture
-def rabbitmq_connection():
-    '''setup a rabbitMQ connection'''
-    connection = pika.BlockingConnection(pika.ConnectionParameters(host=rmq_host,
-                                                                   port=rmq_port,
-                                                                   credentials=rmq_cred))
-    channel = connection.channel()
-    channel.queue_declare(queue=rmq_que)
-    yield channel
-    channel.queue_delete(queue=rmq_que)
-    connection.close()
+pytestmark = pytest.mark.live
 
-def test_publish_to_rabbitmq(rabbitmq_connection):
-    '''test-publish a message to rabbitMQ'''
+
+def test_publish_to_rabbitmq(live_config):
+    '''A message published to the TEST queue can be read back'''
+
+    del live_config  # skips the test when there's no .env
+    rmq_config = ur.get_live_or_test_rmq(env='TEST')
     message = {'key': 'value'}
-    message_str = json.dumps(message)
 
-    publish_to_rabbitmq(message_str)
+    connection = pika.BlockingConnection(pika.ConnectionParameters(
+        host=rmq_config['HOST'], port=rmq_config['PORT'],
+        credentials=rmq_config['credentials']))
+    channel = connection.channel()
+    channel.queue_declare(queue=rmq_config['QUEUE'])
 
-    method_frame, header_frame, body = rabbitmq_connection.basic_get(queue=rmq_que, auto_ack=True)
-    assert method_frame is not None
-    assert json.loads(body) == message
-
-if __name__ == '__main__':
-    pytest.main()
-    
+    try:
+        ur.publish_to_rabbitmq(json.dumps(message), env='TEST')
+        method_frame, _, body = channel.basic_get(queue=rmq_config['QUEUE'], auto_ack=True)
+        assert method_frame is not None
+        assert json.loads(body) == message
+    finally:
+        connection.close()

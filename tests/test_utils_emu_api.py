@@ -1,18 +1,25 @@
 """
-Tests for emu_api utils
+Live tests for emu_api utils: they call the TEST EMu API in .env.
 
-python3 -m unittest tests/test_utils_emu_api.py
+Run with:  pytest -m live
 """
 
-import unittest, csv, random, sys
+import csv
+import random
+import sys
+import unittest
+import pytest
 import utils.emu_api as emu_api
 from dotenv import dotenv_values
+
+pytestmark = pytest.mark.live
 
 class EMuAPIUtilsTestCase(unittest.TestCase):
     def setUp(self):
 
         config = dotenv_values(".env")
-        if not config: raise Exception("No .env config file found")
+        if not config:
+            self.skipTest("No .env config file found: live tests need one")
 
         emu_env = "TEST"
         

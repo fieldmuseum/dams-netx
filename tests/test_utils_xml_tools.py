@@ -1,87 +1,48 @@
-'''
-Tests for prep_emu_xml.py
+'''Tests for utils.xml_tools, on the sample exports in data/xml_good_examples'''
 
-python3 -m unittest tests/test_utils_xml_tools.py
-
-'''
-import glob, unittest, sys
+import glob
 import xml.etree.ElementTree as ET
-from dotenv import dotenv_values
-
-from utils.xml_tools import convert_linebreaks_to_commas, fix_emu_xml_tags
-
-class XMLToolsTestCase(unittest.TestCase):
-    def setUp(self) -> None:
-
-        config = dotenv_values(".env")
-        if not config: raise Exception("No .env config file found")
-
-        netx_env = "TEST"
-        
-        if netx_env == "LIVE":
-            print("CAUTION - Tests are running in LIVE NetX env")
-            sys.exit(1)
-            
-        else:
-            print("Tests are running in TEST NetX env")
-            full_prefix = config['TEST_ORIGIN_PATH_XML']
-            dest_prefix = config['TEST_DESTIN_PATH_XML']
-
-        test_subdir = "test5"
-        self.main_xml_input = full_prefix + 'NetX_emultimedia/' + test_subdir + '/xml*'
-
-        emu_tree = ET.ElementTree()
-        self.emu_records_raw = emu_tree.parse(glob.glob(self.main_xml_input)[0])  # TODO - test/try to account for empty input-dir
-
-        # return super().setUp()
+import pytest
+from utils.xml_tools import (convert_linebreaks_to_commas, convert_pipe_to_unique_commas,
+                             fix_emu_xml_tags)
 
 
-    def test_fix_emu_xml_tags(self):
-        """Test if fix_emu_xml_tags returns EMu column names as tag-names"""
-        
-        test_xml = fix_emu_xml_tags(self.emu_records_raw)
+@pytest.fixture
+def emu_records_raw() -> ET.Element:
+    '''The sample emultimedia export, as EMu writes it'''
 
-        for child_node in test_xml:
-            for emu_column in child_node:
-                # print(emu_column.tag)
-                self.assertNotEqual("atom", emu_column.tag)
-                self.assertEqual(0, len(emu_column.attrib))
+    path = glob.glob('data/xml_good_examples/NetX_emultimedia/2022-12-22/xml*')[0]
+    return ET.parse(path).getroot()
 
 
-    def test_convert_linebreaks_to_commas(self):
-        """Test if linebreaks are converted to commas"""
+def test_fix_emu_xml_tags(emu_records_raw):
+    """fix_emu_xml_tags makes EMu column names the tag names"""
 
-        test_xml = fix_emu_xml_tags(self.emu_records_raw)
-        test_xml = convert_linebreaks_to_commas(test_xml)
+    test_xml = fix_emu_xml_tags(emu_records_raw)
 
-        for child_node in test_xml:
-            for emu_column in child_node:
-                if str(emu_column.tag) == "DetSubject_tab":
-                    self.assertRegex(emu_column.text, r'^"')
-                    self.assertRegex(emu_column.text, r'"$') #, 'string has ending-quote')
-                    # self.assertIn(r'^"', emu_column.text)
-                    # self.assertIn(r'"$', emu_column.text)
-                    print(emu_column.text)
-
-                    for tuple in emu_column:
-                        print(len(tuple))
-                        for atom in tuple:
-                            print(f'convert -- {atom.text}')
-                # self.assertNotEqual("atom", emu_column.tag)
-                # self.assertEqual(0, len(emu_column.attrib))        
-
-    # def test_convert_pipe_to_unique_commas(self):
-    #     """"""
+    for child_node in test_xml:
+        assert child_node.tag == 'data'
+        for emu_column in child_node:
+            assert emu_column.tag != "atom"
+            assert len(emu_column.attrib) == 0
 
 
-    # def test_get_ref_value(self):
-    #     """"""
+def test_convert_linebreaks_to_commas(emu_records_raw):
+    """Table values become one quoted, comma-delimited value"""
+
+    test_xml = convert_linebreaks_to_commas(fix_emu_xml_tags(emu_records_raw))
+
+    departments = [record.find('SecDepartment_tab').text for record in test_xml]
+    assert '"Library","Photo Archives"' in departments
+    for value in departments:
+        assert value.startswith('"') and value.endswith('"')
 
 
-    # def test_get_group_value(self):
-    #     """"""
+@pytest.mark.parametrize('piped, expected', [
+    ('a | b | a', '"a","b"'),
+    ('a', '"a"'),
+])
+def test_convert_pipe_to_unique_commas(piped, expected):
+    '''Pipe-delimited values become unique, quoted, comma-delimited values'''
 
-
-    # def test_get_unique_group_value(self):
-    #     """"""
-
+    assert convert_pipe_to_unique_commas(piped) == expected

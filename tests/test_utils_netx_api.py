@@ -1,18 +1,25 @@
 """
-Tests for netx_api utils
+Live tests for netx_api utils: they call the TEST NetX API in .env.
 
-python3 -m unittest tests/test_netx_api.py
+Run with:  pytest -m live
 """
 
-import unittest, csv, random, sys
+import csv
+import random
+import sys
+import unittest
+import pytest
 import utils.netx_api as netx_api
 from dotenv import dotenv_values
+
+pytestmark = pytest.mark.live
 
 class NetxAPIUtilsTestCase(unittest.TestCase):
     def setUp(self):
 
         config = dotenv_values(".env")
-        if not config: raise Exception("No .env config file found")
+        if not config:
+            self.skipTest("No .env config file found: live tests need one")
 
         netx_env = "TEST"
         
