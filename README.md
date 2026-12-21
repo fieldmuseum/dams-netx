@@ -87,6 +87,21 @@ The IIIF manifest outputs as a JSON file as well as to the console.  For more in
     - e.g., see example output manifests in [data/iiif](data/iiif/)
 
 
+## Reading EMu through the EMu REST API
+
+`tasks_dams_netx.py` normally reads EMu's scheduled XML exports from `ORIGIN_PATH_XML` and copies media files over SSH. With `EMU_SOURCE="api"` in `.env`, it gets both from the [EMu REST API](https://help.emu.axiell.com/emurestapi/latest/) instead, using the `EMU_API_*` settings (or `TEST_EMU_API_*` for TEST runs):
+
+- `emu_api_export.py` runs first. It searches EMu for the records changed in the run's date range and writes them as the same ten XML exports EMu would, in the run's date folder under `ORIGIN_PATH_XML`. The other steps then run unchanged.
+- `prep_emu_media.py` downloads each file through the API's media endpoint.
+
+The date range is the day before the run date, unless `DAMS_NETX_SINCE` and `DAMS_NETX_UNTIL` (YYYY-MM-DD) are set. The search criteria for each export are in `utils/emu_api_exports.py`. They are inferred from the exports, so check each against EMu's own export before a LIVE run:
+
+```
+python3 emu_api_export.py TEST 2026-1-5 --compare /path/to/emu/exports
+```
+
+This builds the exports for that date and lists the records that differ from EMu's export in each folder. A LIVE run refuses to start until every export in `utils/emu_api_exports.py` is marked `confirmed=True`.
+
 ## Related Repo's
 
 - [`dams-beam`](https://github.com/fieldmuseum/dams-beam) - to cross-check and manage media from BEAM
