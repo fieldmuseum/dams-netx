@@ -37,6 +37,12 @@ server) and 3.12 (PR #99's Docker image) it:
 
 No secrets are needed or used. Newer pushes to a branch cancel its older runs.
 
+Both versions were checked in fresh virtual environments before this was committed:
+compile, pylint and pytest (98 passed) succeed on 3.9 and 3.12. Two things came up and were
+fixed on the branch: pylint 4 refuses `.pylintrc`'s old `suggestion-mode` option, and
+`utils/python-stream/send.py` used `asyncio.Runner`, which only exists from Python 3.11
+(it now calls `asyncio.run`, which does the same here).
+
 ## Known gaps
 
 ### TEST-1 — Four test modules couldn't be imported
@@ -91,3 +97,10 @@ and assertions on the saved file.
 ### TEST-8 — No coverage report
 Add `pytest-cov` and a coverage summary to CI once the backlog is smaller; the API modules
 are the place to hold a high bar first.
+
+### TEST-9 — Code that needs Python 3.11+ is caught only by CI
+The sync server runs Python 3.9, but nothing in the repo says so (no `python_requires`,
+no `.python-version`), so newer-only features such as `asyncio.Runner` are found only by
+the 3.9 CI job. Record the supported versions (e.g. in the README and a
+`.python-version`), and drop 3.9 from the matrix once the server moves to PR #99's
+3.12 Docker image.

@@ -30,5 +30,5 @@ async def send():
 
         input(" ... Hit Enter to close the producer ...")
 
-with asyncio.Runner() as runner:
-    runner.run(send())
+# asyncio.run, not asyncio.Runner (3.11+), so this also runs on Python 3.9
+asyncio.run(send())
