@@ -197,9 +197,12 @@ def run(args, config:dict, emu, netx, report:rpt.SyncReport=None) -> rpt.SyncRep
             apply=args.apply, media=args.media, reimport=args.reimport,
             work_dir=config.get('SYNC_WORK_DIR') or None,
             root_folder=config.get('NETX_MEDIA_ROOT_FOLDER') or '')
+        # The whole search is read first, as emu_api_export.py does: syncing a record
+        # makes more API requests, and a slow run mustn't outlive the search's cursor
         records = (named_records(emu, args.irn, report) if args.irn
-                   else emu.search(MULTIMEDIA,
-                                   exports.published_multimedia(args.since, args.until)))
+                   else list(emu.search(MULTIMEDIA,
+                                        exports.published_multimedia(args.since,
+                                                                     args.until))))
         to_netx.run(records, report)
 
     return report
