@@ -1,4 +1,8 @@
-'''Transfer new updates from NetX directly to EMu via emurestapi'''
+'''
+Transfer new updates from NetX directly to EMu via emurestapi
+
+DRAFT: this script has not run end to end. See docs/netx_emu_sync/ for the replacement.
+'''
 
 import logging
 import re
@@ -67,12 +71,15 @@ def update_corresponding_emu_record(asset, field_map, live_or_test):
     asset_to_emu = {}
     for attribute in attributes_to_emu:
         emu_column = field_map[attribute]
-        asset_to_emu[emu_column] = asset['attribute'][attribute]
+        asset_to_emu[emu_column] = asset['attributes'][attribute]
 
-    # Update EMu record
-    emu_record = ue.emu_api_add_record(
+    # Update the EMu record. (This used to call emu_api_add_record, which would have
+    # created a duplicate record instead.)
+    emu_irn = asset['attributes']['IRN'][0]
+    emu_record = ue.emu_api_update_record(
         emu_table="emultimedia",
-        new_emu_record=asset_to_emu,
+        emu_irn=emu_irn,
+        emu_record=asset_to_emu,
         emu_env=live_or_test
         )
 
