@@ -6,10 +6,14 @@ Usage: python3 tasks_dams_netx.py [LIVE/TEST prep env] [YYYY-M-D export date] [L
 Each step runs even if an earlier one fails. At the end, how each went is emailed to
 REPORT_EMAIL_TO and posted to the Slack webhook in REPORT_SLACK_WEBHOOK, and the script
 exits with status 1 if any step failed.
+
+With EMU_SOURCE=api in .env, the first step builds the EMu exports from the EMu REST API,
+and media files come from the API too. See emu_api_export.py.
 '''
 
 from datetime import datetime
 import sys
+import emu_api_export
 import prep_emu_media
 import check_netxio_errors
 import prep_emu_xml
@@ -64,12 +68,22 @@ def main() -> int:
 
     # # # # Start dams-netx steps:
 
+    # 0 - With EMU_SOURCE=api, build the day's EMu exports from the EMu REST API. Every
+    # other step reads them, so if this fails, the run stops here.
+    if config.get('EMU_SOURCE') == 'api':
+        built = run.step('Build EMu exports from the REST API (emu_api_export)',
+                         emu_api_export.main, prep_live_or_test, today)
+        if built.error is not None:
+            run.finish(config)
+            setup.stop_log_dams_netx()
+            return 1
+
     # 1 - Prep media files
     run.step('Prep media files (prep_emu_media)',
              prep_emu_media.main, live_or_test=prep_live_or_test, input_date=today)
 
-    # 2 - Run NetXIO to ingest media files. The container runs as the owner of the
-    # NetXIO folders, so it needs no sudo, and the lostandfound folder no chown.
+    # 2 - Run NetXIO to ingest media files. Its folders belong to the user running it, so
+    # it needs no sudo, and the lostandfound folder no chown.
     run.command('Ingest media files (NetXIO)', netx_io(netx_io_props))
 
     # 3 - (dams-netx) Check for NetXIO lostandfound
