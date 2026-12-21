@@ -1,0 +1,63 @@
+stages:
+  - build
+  - run
+
+default:
+  # Only the runner on the server that can see the EMu exports and the NetXIO folders
+  tags:
+    - dams-netx
+  before_script:
+    - docker login -u $CI_REGISTRY_USER -p $CI_JOB_TOKEN $CI_REGISTRY
+
+variables:
+  # Folders on the runner's server. Each is mounted at the same path in the container, so
+  # the paths in .env and the NetXIO properties files work unchanged.
+  EMU_EXPORTS_DIR: /path/to/emu/exports        # holds ORIGIN_PATH_XML
+  NETXIO_DIR: /path/to/NetxIO                  # the jar, its properties and work folders
+  LOG_DIR: /path/to/dams-netx/logs             # mounted as LOG_OUTPUT, data/logs/
+
+# Builds the image on every push to the default branch. It holds no secrets: the run job
+# mounts .env. The project mirrors every GitHub branch, and the scheduled jobs run the
+# latest image, so a branch that isn't merged mustn't build it.
+build:
+  stage: build
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - docker build --no-cache --pull -t $CI_REGISTRY_IMAGE:$CI_PIPELINE_ID -t $CI_REGISTRY_IMAGE:latest .
+    - docker push $CI_REGISTRY_IMAGE:latest
+    - docker push $CI_REGISTRY_IMAGE:$CI_PIPELINE_ID
+
+# Runs tasks_dams_netx.py against LIVE or TEST, named by DAMS_NETX_ENV: set on the
+# schedule, or on a pipeline run by hand. DAMS_NETX_DATE (YYYY-M-D) reruns one day's
+# exports; without it, today's are used.
+sync:
+  stage: run
+  rules:
+    - if: $DAMS_NETX_ENV
+  timeout: 6h
+  # One run at a time: two would ingest the same files
+  resource_group: dams-netx-sync
+  variables:
+    SECURE_FILES_DOWNLOAD_PATH: './secrets/'
+  script:
+    - curl -s https://gitlab.com/gitlab-org/incubation-engineering/mobile-devops/download-secure-files/-/raw/main/installer | bash
+    - EXPORT_DATE="${DAMS_NETX_DATE:-$(TZ=America/Chicago date +%Y-%-m-%-d)}"
+    # DAMS_NETX_USER (uid:gid) owns the NetXIO folders, so NetXIO needs no sudo and its
+    # files no chown. REPORT_EMAIL_TO, set on the schedule, is who gets the report;
+    # REPORT_SLACK_WEBHOOK, a masked CI/CD variable, is the Slack webhook it posts to.
+    - >
+      docker run --rm --pull always
+      --user "$DAMS_NETX_USER"
+      -e HOME=/home/dams
+      -v "$CI_PROJECT_DIR/secrets/dams-netx.env:/app/.env:ro"
+      -v "$CI_PROJECT_DIR/secrets/dams-netx-ssh-key:/home/dams/.ssh/id_ed25519:ro"
+      -v "$CI_PROJECT_DIR/secrets/known_hosts:/home/dams/.ssh/known_hosts:ro"
+      -v "$EMU_EXPORTS_DIR:$EMU_EXPORTS_DIR:ro"
+      -v "$NETXIO_DIR:$NETXIO_DIR"
+      -v "$LOG_DIR:/app/data/logs"
+      -e REPORT_EMAIL_TO -e REPORT_SLACK_WEBHOOK -e CI_JOB_URL
+      $CI_REGISTRY_IMAGE:latest "$DAMS_NETX_ENV" "$EXPORT_DATE" "$DAMS_NETX_ENV"
+  after_script:
+    # Don't leave the secrets in the runner's build directory
+    - rm -rf "$CI_PROJECT_DIR/secrets"
