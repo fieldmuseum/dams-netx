@@ -102,6 +102,28 @@ python3 emu_api_export.py TEST 2026-1-5 --compare /path/to/emu/exports
 
 This builds the exports for that date and lists the records that differ from EMu's export in each folder. A LIVE run refuses to start until every export in `utils/emu_api_exports.py` is marked `confirmed=True`.
 
+## Syncing EMu and NetX through their APIs
+
+`sync_emu_netx.py` syncs records one by one through the EMu REST and NetX JSON-RPC APIs,
+without waiting for the nightly exports:
+
+- `emu-to-netx` sets NetX assets' attributes from their EMu multimedia records, exactly as
+  the nightly DSS run would, and with `--media` imports the files NetX doesn't have yet.
+- `netx-to-emu` writes back to EMu only the NetX attributes listed in
+  `data/config/netx_to_emu_fields.csv` (none, until someone lists them).
+- `both` runs `netx-to-emu`, then `emu-to-netx`.
+
+```
+python3 sync_emu_netx.py emu-to-netx --irn 1213735            # TEST, dry run
+python3 sync_emu_netx.py both --days 2 --report sync.csv --apply
+```
+
+It changes nothing without `--apply`, and uses TEST unless `--env LIVE`. Run
+`python3 sync_emu_netx.py --help` for every option, and see
+[docs/netx_emu_sync/ai_summary_technical.md](docs/netx_emu_sync/ai_summary_technical.md)
+for the design and its known gaps.
+
+
 ## Related Repo's
 
 - [`dams-beam`](https://github.com/fieldmuseum/dams-beam) - to cross-check and manage media from BEAM
