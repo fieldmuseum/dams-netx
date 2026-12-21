@@ -86,8 +86,9 @@ def start_log_dams_netx(config:dict=None, log_level=logging.INFO, cmd_args:list=
     if isinstance(cmd_args, list):
         cmd_args = ' '.join(cmd_args)
 
+    # Log to the file and to stdout, so a GitLab job's log has the whole run
     logging.basicConfig(
-        filename=log_file,
+        handlers=[logging.FileHandler(log_file), logging.StreamHandler(sys.stdout)],
         level=log_level,
         format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
         datefmt='%H:%M:%S')

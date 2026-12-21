@@ -346,7 +346,7 @@ def main(live_or_test:str=None, input_date:str=None):  # main_xml_input, event_x
 
     # Output Prepped DSS-XML
     print("# of dss_records is :  " + str(len(dss_records)) + " | output to: " + dest_prefix)
-    if len(dss_records) > 1:
+    if len(dss_records) > 0:
         if os.path.exists(dest_prefix) is False:
             os.makedirs(dest_prefix)
 

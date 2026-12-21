@@ -1,6 +1,8 @@
 \.env
 .DS_Store
 netxio.properties
+# The NetXIO jar, which the GitLab build downloads
+netxio/
 
 # Python
 __pycache__

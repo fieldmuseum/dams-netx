@@ -64,6 +64,9 @@ def main(live_or_test:str=None):
         netxio_source_dir += '/'
 
 
+    # Files NetX doesn't have, which go back to NetXIO's source folder
+    not_uploaded = []
+
     # Check each lost-&-found file
     for file_row in lost_and_found_files:
 
@@ -123,6 +126,7 @@ def main(live_or_test:str=None):
                 log_message = f'No NetX match for {file_name} (md5 {file_md5}) - {moving_file}'
                 print(log_message)
                 logging.info(log_message)
+                not_uploaded.append(file_name)
 
 
                 if os.path.exists(netxio_source_dir + file_path_edit) is False:
@@ -138,6 +142,13 @@ def main(live_or_test:str=None):
                 logging.error(log_message)
 
     setup.stop_log_dams_netx()
+
+    # On a server, the next NetXIO run picks the files up from its source folder. With
+    # EMU_SOURCE=api, the run's folders are thrown away after it, so the run must fail:
+    # the next one then starts from the same date, and downloads the files again.
+    if not_uploaded and config.get('EMU_SOURCE') == 'api':
+        raise RuntimeError(f'NetXIO did not upload {len(not_uploaded)} file(s), such as '
+                           f'{not_uploaded[0]}. The next run tries them again.')
 
 
 if __name__ == '__main__':
