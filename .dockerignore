@@ -1,0 +1,11 @@
+# Secrets: the run mounts .env, so it never goes into an image
+.env
+.env.*
+!.env.example
+*.properties
+!data/config/netxio.properties.example
+
+.git
+data/logs
+testing
+__pycache__

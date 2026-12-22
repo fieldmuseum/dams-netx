@@ -58,8 +58,9 @@ exports to the EMu REST API and runs it from GitLab. It adds a second EMu client
    GitHub Actions workflow runs compile, `pylint --errors-only` and the tests on each
    push. → [tests_ci doc](../tests_ci/ai_summary_technical.md)
 3. **Retire the draft sync scripts** – `emu_to_netx_updates.py` and
-   `netx_to_emu_updates.py` have never run end to end (gaps REPO-3, REPO-4). The feature
-   branch replaces them.
+   `netx_to_emu_updates.py` have never run end to end (gaps REPO-3, REPO-4). Done in PR #101
+   (`feature/netx-emu-sync`): both are now wrappers around `sync_emu_netx.py`.
+   → [netx_emu_sync doc](../netx_emu_sync/ai_summary_technical.md)
 4. **Then restructure** (later, once PR #99 and the user's local work are merged): move
    scripts into a package, one config loader, logging instead of `print` (gaps REPO-7 to
    REPO-10).
@@ -89,7 +90,12 @@ record called `emu_api_add_record`, which inserts a new record (main, line 73); 
 is used before it is assigned (line 178); `get_dss_xml(config)` is given the whole config
 instead of a path (line 54 in `emu_to_netx_updates.py`, same pattern here);
 `get_emu_netx_map` returns a list but is indexed like a dict; the final CSV step fails on
-an empty list (line 205). Replaced on `feature/netx-emu-sync`.
+an empty list (line 205).
+
+**RESOLVED in PR #101 — the faults still standing above
+went with the draft code.** The script is now a wrapper that runs
+`sync_emu_netx.py netx-to-emu`, which updates (never creates) EMu records, and only the
+columns listed in `data/config/netx_to_emu_fields.csv`.
 
 ### REPO-4 — `emu_to_netx_updates.py` can't run
 **PARTLY RESOLVED in PR #100 — it called
@@ -97,7 +103,12 @@ an empty list (line 205). Replaced on `feature/netx-emu-sync`.
 custom attributes, which `updateAsset` can't set.** It now calls
 `netx_set_asset_attributes`. Still standing: EMu REST records have `data`, not
 `attributes` (line 86); the inner loop shadows `emu_field`; it reads `'asset.id'` from
-results whose key is `id`. Replaced on `feature/netx-emu-sync`.
+results whose key is `id`.
+
+**RESOLVED in PR #101 — the faults still standing above
+went with the draft code.** The script is now a wrapper that runs
+`sync_emu_netx.py emu-to-netx`, which reads EMu records' `data`, and sets attributes
+through `NetXClient.set_asset_attributes`.
 
 ### REPO-5 — `tasks_dams_netx.py` runs NetXIO with `sudo` and a hard-coded home folder
 Lines 61, 68 and 89 shell out with `os.system` and `sudo`, and `chown` a folder under
