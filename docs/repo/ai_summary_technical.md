@@ -67,22 +67,23 @@ exports to the EMu REST API and runs it from GitLab. It adds a second EMu client
 ## Known gaps
 
 Entries are marked in place when fixed: **RESOLVED in PR #…**, **PARTLY RESOLVED**, or
-**NOT A DEFECT**. "PR #TBD" means the branch named has the fix and its PR has no number yet.
+**NOT A DEFECT**. An entry marked in a PR that is still open is fixed on that PR's branch, not yet
+on `develop`.
 
 ### REPO-1 — `requirements.txt` installs the wrong `decouple`
-**RESOLVED in PR #TBD (branch `cleanup/pre-integration`) — `requirements.txt` listed
+**RESOLVED in PR #100 — `requirements.txt` listed
 `decouple`, an unrelated PyPI package (0.0.7); the scripts' `from decouple import config`
 lines need `python-decouple`, and are all commented out.** The line is removed, the same
 change PR #99 makes.
 
 ### REPO-2 — `utils/redact_input.py` is dead and broken
-**RESOLVED in PR #TBD (branch `cleanup/pre-integration`) — the module was copied from
+**RESOLVED in PR #100 — the module was copied from
 EMu-xml-to-json, was imported nowhere, needed pandas (not a dependency), and its
 `__main__` called `redact_input()` without two required arguments.** It is deleted; it
 stays in git history.
 
 ### REPO-3 — `netx_to_emu_updates.py` would create duplicate EMu records
-**PARTLY RESOLVED in PR #TBD (branch `cleanup/pre-integration`) — "updating" a matched
+**PARTLY RESOLVED in PR #100 — "updating" a matched
 record called `emu_api_add_record`, which inserts a new record (main, line 73); it read
 `asset['attribute']` (line 70).** Both are fixed. Still standing: `emu_updates_from_netx`
 is used before it is assigned (line 178); `get_dss_xml(config)` is given the whole config
@@ -91,7 +92,7 @@ instead of a path (line 54 in `emu_to_netx_updates.py`, same pattern here);
 an empty list (line 205). Replaced on `feature/netx-emu-sync`.
 
 ### REPO-4 — `emu_to_netx_updates.py` can't run
-**PARTLY RESOLVED in PR #TBD (branch `cleanup/pre-integration`) — it called
+**PARTLY RESOLVED in PR #100 — it called
 `netx_update_asset(asset_id=...)`, a keyword that function doesn't take (line 103), to set
 custom attributes, which `updateAsset` can't set.** It now calls
 `netx_set_asset_attributes`. Still standing: EMu REST records have `data`, not

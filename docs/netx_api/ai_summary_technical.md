@@ -39,36 +39,36 @@
 ## Known gaps
 
 ### NX-1 — JSON-RPC `method` sent as a list
-**RESOLVED in PR #TBD (branch `cleanup/pre-integration`) — a trailing comma made `method`
+**RESOLVED in PR #100 — a trailing comma made `method`
 a 1-item tuple, sent as `["getAssets"]` (main, line 50), where JSON-RPC requires a
 string.** It is now a string; `test_request_body_method_is_a_string` covers it.
 
 ### NX-2 — No timeouts
-**RESOLVED in PR #TBD (branch `cleanup/pre-integration`) — JSON-RPC calls and uploads had
+**RESOLVED in PR #100 — JSON-RPC calls and uploads had
 no timeout (line 129), so a hung NetX hung the nightly run.** Calls use (30 s connect,
 300 s read); file transfers (30 s, 30 min).
 
 ### NX-3 — A network error crashed with `UnboundLocalError`
-**RESOLVED in PR #TBD (branch `cleanup/pre-integration`) — on a `RequestException` it
+**RESOLVED in PR #100 — on a `RequestException` it
 printed and then returned `r.json()` with `r` never assigned (lines 141–143).** It now
 raises `NetXApiError` from the original error.
 
 ### NX-4 — Upload file handles never closed
-**RESOLVED in PR #TBD (branch `cleanup/pre-integration`) — `open(file, 'rb')` was passed
+**RESOLVED in PR #100 — `open(file, 'rb')` was passed
 to `requests` and never closed (line 131).** Uploads open the file in a `with` block.
 
 ### NX-5 — Searches silently truncated
-**RESOLVED in PR #TBD (branch `cleanup/pre-integration`) — `netx_get_asset_by_field` and
+**RESOLVED in PR #100 — `netx_get_asset_by_field` and
 `netx_get_asset_by_range` fetched one page, capped at 200 and 1,000 results (lines 591,
 671), and dropped the rest with only a `print`.** They now page to the end (optional
 `max_results`); `test_get_asset_by_field_returns_all_pages` covers 250 results.
 
 ### NX-6 — `netx_api_try_request` used GET
-**RESOLVED in PR #TBD (branch `cleanup/pre-integration`) — it sent JSON-RPC by GET to the
+**RESOLVED in PR #100 — it sent JSON-RPC by GET to the
 base URL (line 157); NetX accepts JSON-RPC only by POST to `rpc/`.** Fixed.
 
 ### NX-7 — Reimport, version and file retrieval could not work
-**RESOLVED in PR #TBD (branch `cleanup/pre-integration`) — `netx_reimport_asset` put an
+**RESOLVED in PR #100 — `netx_reimport_asset` put an
 open file object inside the JSON body (line 854), which can't serialize;
 `netx_version_asset` posted a JSON-RPC body where NetX wants form fields;
 `netx_retrieve_asset_file` POSTed and parsed the file as JSON (line 1136).** Reimport is a
@@ -76,13 +76,13 @@ multipart PUT; version posts `fileName` as a form field; retrieval GETs the file
 `dest_path` or as bytes.
 
 ### NX-8 — Attributes "updated" with `updateAsset`
-**RESOLVED in PR #TBD (branch `cleanup/pre-integration`) — the draft EMu→NetX sync called
+**RESOLVED in PR #100 — the draft EMu→NetX sync called
 `netx_update_asset` to set custom attributes (line 725 is the method it used); NetX's
 `updateAsset` sets only name and file name.** Added `netx_set_asset_attributes` and
 `NetXClient.set_asset_attributes`; `netx_update_asset`'s docstring now says so.
 
 ### NX-9 — `netx_test` vs `netx_env`
-**PARTLY RESOLVED in PR #TBD (branch `cleanup/pre-integration`) — two search functions
+**PARTLY RESOLVED in PR #100 — two search functions
 named their env argument `netx_test` (lines 520, 602) while every other function uses
 `netx_env`.** Both now take `netx_env`; `netx_test` still works so existing callers don't
 break. Still standing: remove `netx_test` once no script passes it.

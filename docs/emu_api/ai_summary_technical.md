@@ -29,7 +29,7 @@ way. The integration uses that one; see gap REPO-6 in the repo doc for convergin
 ## Known gaps
 
 ### EMU-1 — Every call ended every session of the API account
-**RESOLVED in PR #TBD (branch `cleanup/pre-integration`) — after each request,
+**RESOLVED in PR #100 — after each request,
 `emu_api_delete_tokens` called `DELETE /{tenant}/tokens` (main, line 141), which deletes
 all tokens of the signed-in account — and, for an admin account, everyone's.** A
 concurrent run with the same account (such as PR #99's scheduled sync) would lose its
@@ -38,39 +38,39 @@ session mid-run. Sign-out now deletes only the caller's own token;
 `test_session_signs_out_only_its_own_token` covers it.
 
 ### EMU-2 — The token could come from the other env
-**RESOLVED in PR #TBD (branch `cleanup/pre-integration`) — `emu_api_get_token` and
+**RESOLVED in PR #100 — `emu_api_get_token` and
 `emu_api_delete_tokens` ignored their `emu_env` argument and read `EMU_ENV` from `.env`
 (lines 48, 112), while `emu_api_setup_request` picked the base URL from its own
 `emu_env`.** With `EMU_ENV="LIVE"` in `.env`, a call with `emu_env="TEST"` sent a LIVE token
 to the TEST server (or the reverse). The env is now resolved once and used for both.
 
 ### EMU-3 — Schema and resource lookups leaked licensed sessions
-**RESOLVED in PR #TBD (branch `cleanup/pre-integration`) — `emu_api_get_schema` and
+**RESOLVED in PR #100 — `emu_api_get_schema` and
 `emu_api_get_resources` (lines 269, 212) signed in and never signed out; a range search
 called `get_schema` each time, so each search left a session open until it timed out
 (30 minutes by default), each holding an EMu licence.** Both now run inside
 `emu_api_session()`, and schemas are cached per table and env.
 
 ### EMU-4 — Search filters broke on apostrophes
-**RESOLVED in PR #TBD (branch `cleanup/pre-integration`) — the filter was built with
+**RESOLVED in PR #100 — the filter was built with
 `urllib.parse.quote(str(dict))` and then every `%27` replaced by `%22` (line 463), so
 `"O'Brien"` became `"O"Brien"`, and `None`/`True` weren't valid JSON.** Filters are now
 `json.dumps(...)` sent as form data.
 
 ### EMU-5 — Range searches mis-detected dates and failed on numbers
-**RESOLVED in PR #TBD (branch `cleanup/pre-integration`) — `re.match` on the range's first
+**RESOLVED in PR #100 — `re.match` on the range's first
 value (line 444) raised `TypeError` for numbers, and missed dates without zero-padding
 ("2024-1-5").** `emu_api_build_filter` handles both; it is tested without a server.
 
 ### EMU-6 — Media saved to the TEST folder in LIVE runs, file handles left open
-**RESOLVED in PR #TBD (branch `cleanup/pre-integration`) — `emu_api_get_media` always
+**RESOLVED in PR #100 — `emu_api_get_media` always
 wrote to `TEST_EMU_FILE_OUT` (line 661), loaded the whole file in memory and didn't
 close it; `emu_api_ingest_media_http` never closed its upload (line 745).** Media now
 streams to `dest_dir` (default `EMU_FILE_OUT` or `TEST_EMU_FILE_OUT` by env), and both use
 `with`.
 
 ### EMU-7 — 10-second timeouts, `print` instead of logging
-**RESOLVED in PR #TBD (branch `cleanup/pre-integration`) — searches, schema lookups and
+**RESOLVED in PR #100 — searches, schema lookups and
 sign-outs timed out after 10 s, too short for a large result set, and each function
 printed its progress.** Requests now use (30 s connect, 300 s read), media (30 s, 900 s),
 and progress goes to `logging`.
