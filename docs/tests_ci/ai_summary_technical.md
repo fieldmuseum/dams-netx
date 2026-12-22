@@ -53,7 +53,7 @@ fixed on the branch: pylint 4 refuses `.pylintrc`'s old `suggestion-mode` option
 ## Known gaps
 
 ### TEST-1 — Four test modules couldn't be imported
-**RESOLVED in PR #TBD (branch `cleanup/pre-integration`) — `tests/test_netx_to_emu_mq.py`
+**RESOLVED in PR #100 — `tests/test_netx_to_emu_mq.py`
 and `tests/test_netx_to_emu_mq_live.py` imported `publish_to_rabbitmq` and connection
 settings from `netx_to_emu_mq`, which no longer has them (main, line 7);
 `tests/test_rmq_local.py` and `tests/test_rmq_remote.py` were scripts that connected to
@@ -62,14 +62,14 @@ Flask's test client with RabbitMQ replaced (4 tests); the RabbitMQ round-trip te
 `live` test functions.
 
 ### TEST-2 — Most tests needed the author's `.env`, paths and live services
-**RESOLVED in PR #TBD (branch `cleanup/pre-integration`) — 12 of 16 collected tests failed
+**RESOLVED in PR #100 — 12 of 16 collected tests failed
 on a clean checkout: they read `TEST_ORIGIN_PATH_XML` for sample XML, wrote to the ignored
 `testing/test_data_out/`, or called the TEST NetX and EMu APIs.** XML tests now read
 `data/xml_good_examples/`; the CSV test writes to a temporary folder; API tests are
 `live`, skip without `.env`, and are joined by offline tests of the same code.
 
 ### TEST-3 — Fuzz tests that tested nothing
-**RESOLVED in PR #TBD (branch `cleanup/pre-integration`) — the ghostwritten
+**RESOLVED in PR #100 — the ghostwritten
 `test_netx_add_folder.py` fed random dicts into functions that call the NetX API, so it
 failed on a `KeyError` (or, with a `.env`, made real API calls); `test_example.py` was an
 empty placeholder.** `test_netx_add_folder.py` now tests skip/add/lookup behaviour with
@@ -77,7 +77,7 @@ the API calls replaced; `test_example.py` is removed. The CSV fuzz test now chec
 it wrote.
 
 ### TEST-4 — No CI
-**RESOLVED in PR #TBD (branch `cleanup/pre-integration`) — nothing ran the tests on
+**RESOLVED in PR #100 — nothing ran the tests on
 push.** See "CI" above.
 
 ### TEST-5 — Uncommitted local test edits will conflict
