@@ -37,6 +37,13 @@ server) and 3.12 (PR #99's Docker image) it:
 
 No secrets are needed or used. Newer pushes to a branch cancel its older runs.
 
+The jobs run on `ubuntu-24.04` rather than `ubuntu-latest`. `ubuntu-latest` became
+Ubuntu 26.04, for which `actions/setup-python` has no Python 3.9 build, so the first
+run on GitHub failed the 3.9 job before any code ran ("The version '3.9' with
+architecture 'x64' was not found for Ubuntu 26.04"); 3.12 passed. The actions are
+`actions/checkout@v7` and `actions/setup-python@v7`, which run on Node 24; v4 and v5
+targeted Node 20, which GitHub has deprecated.
+
 Both versions were checked in fresh virtual environments before this was committed:
 compile, pylint and pytest (98 passed) succeed on 3.9 and 3.12. Two things came up and were
 fixed on the branch: pylint 4 refuses `.pylintrc`'s old `suggestion-mode` option, and
@@ -103,4 +110,6 @@ The sync server runs Python 3.9, but nothing in the repo says so (no `python_req
 no `.python-version`), so newer-only features such as `asyncio.Runner` are found only by
 the 3.9 CI job. Record the supported versions (e.g. in the README and a
 `.python-version`), and drop 3.9 from the matrix once the server moves to PR #99's
-3.12 Docker image.
+3.12 Docker image. The 3.9 job is also why the workflow pins `runs-on: ubuntu-24.04`;
+when 3.9 is dropped, the pin can go back to `ubuntu-latest`. Until then, the 3.9 job
+breaks again when GitHub retires the 24.04 runner image.
