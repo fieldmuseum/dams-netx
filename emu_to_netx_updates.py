@@ -1,4 +1,8 @@
-'''Transfer new updates from EMu (via Texcdp) directly to NetX'''
+'''
+Transfer new updates from EMu (via the EMu REST API) directly to NetX
+
+DRAFT: this script has not run end to end. See docs/netx_emu_sync/ for the replacement.
+'''
 
 import logging, re
 from datetime import datetime, timedelta
@@ -99,10 +103,10 @@ def main():
                     netx_updates_from_emu[emu_field] = emu_value        
 
         # Update corresponding NetX records
-        netx_update_log = un.netx_update_asset(
+        # updateAsset only changes name/fileName; attributes need setAssetAttributes
+        netx_update_log = un.netx_set_asset_attributes(
             asset_id = netx_asset_id,
-            data_to_update = netx_updates_from_emu,
-            data_to_get = ['asset.base'],
+            attributes = {field: [value] for field, value in netx_updates_from_emu.items()},
             netx_env = live_or_test
             )
         

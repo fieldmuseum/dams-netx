@@ -1,6 +1,7 @@
 '''Mapping EMu and NetX fields'''
 
 import csv
+import logging
 import os
 import re
 from xml.etree import ElementTree as ET
@@ -213,7 +214,7 @@ def get_folder_hierarchy(department_raw:str, dept_csv:str) -> str:
         return dept_level_1[dept_emu.index(department)] + '/'
 
     else:
-        print(f"No matching folder hierarchy value for {department}")
+        logging.warning("No matching folder hierarchy value for %s", department)
         return None
 
 
@@ -231,7 +232,7 @@ def get_emu_netx_conditions(conditions_csv:str) -> str:
                     conditions.append(r)
 
     else:
-        print(f'No conditions_csv found for CONDITIONS_CSV value: {conditions_csv}')
+        logging.warning('No conditions_csv found for CONDITIONS_CSV value: %s', conditions_csv)
 
     # dept_emu = []
     # for row in dept_folders: dept_emu.append(row['emu'])
@@ -252,46 +253,41 @@ def get_condition_field_list(conditions:list):
     return then_field_list
 
 
-def get_dss_xml(dss_xml_path:dict) -> dict:
-    '''Convert syncedMetadata.xml DSS config to dict of {emu_field:netx_field}'''
+def get_dss_xml(dss_xml_path:str) -> dict:
+    '''
+    Convert syncedMetadata.xml DSS config to dict of {emu_field:netx_field}.
+    Returns an empty dict (and logs a warning) if dss_xml_path isn't a file.
+    '''
 
-    if os.path.isfile(dss_xml_path):
-        # with open(dss_xml_path, encoding='utf-8', mode = 'r') as xmlfile:
+    netx_emu_map = {}
 
-        netx_emu_tree = ET.parse(dss_xml_path)
-        netx_emu_root = netx_emu_tree.getroot()
+    if not isinstance(dss_xml_path, str) or not os.path.isfile(dss_xml_path):
+        logging.warning('check dss_xml_path -- %s', dss_xml_path)
+        return netx_emu_map
 
-        destination = []
-        source = []
+    netx_emu_root = ET.parse(dss_xml_path).getroot()
 
-        for child in netx_emu_root:
-            if child.attrib['name'] == 'XML Metadata sync':
-                for grandkid in child:
-                    if grandkid.tag == "source":
-                        source = grandkid
-                    else:
-                        for greatgrand in grandkid:
-                            if greatgrand.tag == "records":
-                                destination = greatgrand
+    source = []
+    destination = []
 
-        for child in destination:
-            if child.tag == 'records':
-                records = child
+    for child in netx_emu_root:
+        if child.attrib.get('name') == 'XML Metadata sync':
+            for grandkid in child:
+                if grandkid.tag == "source":
+                    source = grandkid
+                else:
+                    for greatgrand in grandkid:
+                        if greatgrand.tag == "records":
+                            destination = greatgrand
 
-        netx_emu_map = {}
+    for emu_field in source:
+        if 'column' not in emu_field.attrib:
+            continue
+        for netx_field in destination:
+            if emu_field.attrib.get('name') == netx_field.attrib.get('field'):
+                netx_emu_map[emu_field.attrib['column']] = netx_field.attrib['attribute']
 
-        for emu_field in source:
-            for records in destination:
-                for netx_field in records:
-                    if emu_field.attrib['name'] == netx_field.attrib['field']:
-                        emu_field_name = emu_field.attrib['column']
-                        netx_field_name = netx_field.attrib['attribute']
-                        # emu_field.set('netx', netx_field.attrib['attribute'])
-                        netx_emu_map[emu_field_name] = netx_field_name
-
-    else: print(f'check dss_xml_path -- {dss_xml_path}')
-
-    print(f'netx_emu_map = {netx_emu_map}')
+    logging.debug('netx_emu_map = %s', netx_emu_map)
 
     return netx_emu_map
 

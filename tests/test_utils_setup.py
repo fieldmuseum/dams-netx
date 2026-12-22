@@ -1,69 +1,80 @@
-import collections, unittest, os
-from dotenv import dotenv_values
+'''Tests for utils.setup'''
 
-from utils.setup import get_config_dams_netx, get_path_from_env, get_sys_argv
-
-"""
-Tests for setup utils
-
-python3 -m unittest tests/test_setup.py
-"""
-
-class NetxSetupUtilsTestCase(unittest.TestCase):
-
-    def test_get_config(self):
-        """Tests that get_config_dams_netx() properly loads & returns env variables"""
-
-        config = get_config_dams_netx("TEST")
-        print(f' env  = {config["NETX_ENV"]}')
-        print(type(config))
-        self.assertEqual(type(config), collections.OrderedDict)
-
-        self.assertIn("ORIGIN_PATH_MEDIA", config)
-        self.assertIn("DESTIN_PATH_MEDIA", config)
-        self.assertIn("ORIGIN_PATH_XML", config)
-        self.assertIn("DESTIN_PATH_XML", config)
-        self.assertIn("TEST_ORIGIN_PATH_MEDIA", config)
-        self.assertIn("TEST_DESTIN_PATH_MEDIA", config)
-        self.assertIn("TEST_ORIGIN_PATH_XML", config)
-        self.assertIn("TEST_DESTIN_PATH_XML", config)
-        self.assertIn("NETX_ENV", config)
-
-        self.assertTrue(os.path.exists(config['ORIGIN_PATH_MEDIA']))
-        self.assertTrue(os.path.exists(config['DESTIN_PATH_MEDIA']))
-        self.assertTrue(os.path.exists(config['ORIGIN_PATH_XML']))
-        self.assertTrue(os.path.exists(config['DESTIN_PATH_XML']))
-        self.assertTrue(os.path.exists(config['TEST_ORIGIN_PATH_MEDIA']))
-        self.assertTrue(os.path.exists(config['TEST_DESTIN_PATH_MEDIA']))
-        self.assertTrue(os.path.exists(config['TEST_ORIGIN_PATH_XML']))
-        self.assertTrue(os.path.exists(config['TEST_DESTIN_PATH_XML']))
-        
-
-    # def test_get_sys_argv(self):
-    #     """Tests that get_config_dams_netx() properly loads & returns env variables"""
-
-    #     test_or_live = get_sys_argv(1)
-    #     print(test_or_live)
-    #     self.assertEqual(type(test_or_live), str)
+import os
+import pytest
+from utils import setup
 
 
-    def test_get_path_from_env(self):
-        """Tests that get_config_dams_netx() properly loads & returns env variables"""
+def test_get_path_from_env():
+    '''LIVE gets the live path; anything else gets the test path'''
 
-        path_from_env_live = get_path_from_env("LIVE", "path/to/live", "path/to/test")
-        self.assertEqual(path_from_env_live, "path/to/live")
-
-
-        config = get_config_dams_netx("TEST")
-
-        path_from_env = get_path_from_env(config['NETX_ENV'], "path/to/live", "path/to/test")
-        self.assertEqual(path_from_env, "path/to/test")
+    assert setup.get_path_from_env("LIVE", "path/to/live", "path/to/test") == "path/to/live"
+    assert setup.get_path_from_env("TEST", "path/to/live", "path/to/test") == "path/to/test"
 
 
-    # def test_netx_start_log(self):
-    #     """Tests that netx_get_folder_by_path returns folder info"""
-        
+@pytest.mark.parametrize('argv, count, expected', [
+    (['script.py'], 1, None),
+    (['script.py', 'LIVE'], 1, 'LIVE'),
+    (['script.py', 'TEST', '2024-1-2'], 2, ('TEST', '2024-1-2')),
+    (['script.py', 'TEST', '2024-01-02', 'LIVE'], 3, ('TEST', '2024-01-02', 'LIVE')),
+])
+def test_get_sys_argv(monkeypatch, argv, count, expected):
+    '''Command-line args come back in order'''
 
-    # def test_netx_stop_log(self):
-    #     """Tests that netx_get_folder_by_path returns folder info"""
-        
+    monkeypatch.setattr(setup.sys, 'argv', argv)
+    assert setup.get_sys_argv(count) == expected
+
+
+@pytest.mark.parametrize('argv', [
+    ['script.py', 'PROD'],
+    ['script.py', 'TEST', '01/02/2024'],
+    ['script.py', 'TEST', '2024-1-2', 'STAGE'],
+])
+def test_get_sys_argv_rejects_bad_args(monkeypatch, argv):
+    '''Bad env names and dates are refused'''
+
+    monkeypatch.setattr(setup.sys, 'argv', argv)
+    with pytest.raises(Exception):
+        setup.get_sys_argv(3)
+
+
+def test_get_config_forces_test(monkeypatch):
+    '''get_config_dams_netx("TEST") sets NETX_ENV to TEST'''
+
+    monkeypatch.setattr(setup, 'dotenv_values', lambda _: {'NETX_ENV': 'LIVE'})
+    assert setup.get_config_dams_netx('TEST')['NETX_ENV'] == 'TEST'
+
+
+def test_get_config_without_env_file(monkeypatch):
+    '''No .env is a clear error'''
+
+    monkeypatch.setattr(setup, 'dotenv_values', lambda _: {})
+    with pytest.raises(Exception, match='.env'):
+        setup.get_config_dams_netx()
+
+
+def test_get_most_recent_file_in_dir(tmp_path):
+    '''The most recently modified file wins'''
+
+    old = tmp_path / 'old.txt'
+    new = tmp_path / 'sub' / 'new.txt'
+    new.parent.mkdir()
+    old.write_text('a')
+    new.write_text('b')
+    os.utime(old, (1, 1))
+
+    assert setup.get_most_recent_file_in_dir(str(tmp_path)) == f'{new.parent}/new.txt'
+
+
+@pytest.mark.live
+def test_get_config_paths_exist(live_config):
+    """The real .env's media and XML paths exist on this machine"""
+
+    del live_config
+    config = setup.get_config_dams_netx("TEST")
+
+    for key in ["ORIGIN_PATH_MEDIA", "DESTIN_PATH_MEDIA", "ORIGIN_PATH_XML", "DESTIN_PATH_XML",
+                "TEST_ORIGIN_PATH_MEDIA", "TEST_DESTIN_PATH_MEDIA", "TEST_ORIGIN_PATH_XML",
+                "TEST_DESTIN_PATH_XML"]:
+        assert key in config
+        assert os.path.exists(config[key]), key
