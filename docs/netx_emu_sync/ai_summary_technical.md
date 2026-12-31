@@ -100,9 +100,10 @@ copied only if both hold:
 2. the last edit was by a member of NetX's `Human` group (`NETX_HUMAN_GROUP`), so the
    sync's own updates and other API accounts' never flow back to EMu.
 
-NetX's API doesn't say who last edited an asset (gap SYNC-17), so `NetxToEmu` takes a
-`last_editor` function and, without one, copies nothing: each asset with differences is
-`skipped` with that reason. Groups come from `getGroupsByUser`, asked once per user.
+NetX's JSON-RPC API doesn't say who last edited an asset, though its webhooks do (gap
+SYNC-17). So `NetxToEmu` takes a `last_editor` function and, without one, copies
+nothing: each asset with differences is `skipped` with that reason. Groups come from
+`getGroupsByUser`, asked once per user.
 
 **Matching.**
 - EMu → NetX: the asset whose file name is DSS's `NetxFilename` (AudIdentifier +
@@ -257,17 +258,38 @@ out what NetX lacks (one warning per run), and reports a record with no asset as
 TEST can't match assets by IRN or test those attributes. A NetX administrator should add
 them on TEST.
 
-### SYNC-17 — NetX doesn't say who last edited an asset
-NetX → EMu should copy only edits made by members of the `Human` group, but NetX's
-JSON-RPC API has no field or method for an asset's last editor: `asset.base` has only
-dates, no history method exists (TEST NetX answers every guessed name as an unknown
-method), and the documented webhook payload has only `event` and `assetId`. File
-versions (`getVersionsByAsset`) name a `userId`, but only for file check-ins. So
-`netx-to-emu` copies nothing (each asset with differences is `skipped`) until a source is
-chosen and passed as `NetxToEmu(last_editor=...)`. Options: real webhook payloads
-(`getWebhookEventLogs` needs an Administrator token to check them), an attribute that a
-NetX workflow fills with the editor, or NetX support. The `Human` group lookup itself
-(`getGroupsByUser`) works on TEST.
+### SYNC-17 — NetX's JSON-RPC API doesn't say who last edited an asset
+NetX → EMu should copy only edits made by members of the `Human` group, so it needs each
+edit's user. Until something supplies it as `NetxToEmu(last_editor=...)`, `netx-to-emu`
+copies nothing: each asset with differences is `skipped`, saying why. The `Human` lookup
+itself (`getGroupsByUser`) works on TEST.
+
+Where the user is not (checked on TEST NetX, 2026-12-31):
+- The JSON-RPC API. NetX's web pages show a "Modified" value of date, time, name and
+  email, but no asset data set returns it: across all ten documented data sets for five
+  assets there is no such string and no `@`. `asset.base` has only dates,
+  `asset.metadata` is the file's embedded metadata, and unknown data-set names are
+  ignored. No history method exists (TEST answers every guessed name, and legacy names
+  such as `getAssetBean`, as an unknown method). File versions (`getVersionsByAsset`)
+  name a `userId`, but only for file check-ins.
+
+Where it is:
+- NetX's webhooks. NetX's
+  [webhook article](https://support.netx.net/hc/en-us/articles/11766295044119-Webhooks)
+  (updated 2025-12-03) shows each payload's `event` holding `assetId`,
+  `systemEventType`, `eventId`, `eventTime` (epoch seconds) and `userId`. (This entry
+  first said the payload had only `event` and `assetId`, from a summary of the developer
+  docs; the article shows otherwise.) `asset.updateAttributes` fires once per attribute
+  update, including data imports that change nothing, so the nightly DSS's events carry
+  its own user and would fail the `Human` check, as they should.
+
+To finish: a NetX administrator subscribes `asset.updateAttributes` to the receiver
+(`netx_to_emu_mq.py`, which publishes each payload to RabbitMQ). Then a consumer runs
+`netx-to-emu` for each event's `assetId`, with its `userId` as the last editor. Not yet
+checked against real messages: `getWebhookEventLogs` needs an Administrator token, and
+the TEST RabbitMQ login in `.env` was refused (`ACCESS_REFUSED`). The payload in
+`tests/test_netx_to_emu_mq.py` (`{"event": "asset.updateAttributes", "assetId": 4401}`)
+isn't NetX's shape; use the article's when the consumer is written.
 
 ### SYNC-18 — EMu's time zone is a setting
 Whether NetX changed an asset after EMu changed the record compares NetX's `modDate`
