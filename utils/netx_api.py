@@ -300,6 +300,32 @@ class NetXClient:
 
         return self.result('setAssetAttributes', [asset_id, attributes])
 
+    def _all_pages(self, method:str, params:list, page_size:int=DEFAULT_PAGE_SIZE) -> list:
+        '''Every item of a paged method whose last parameter is {"page": ...} and whose
+        result is {"results": [...], "size": total}'''
+
+        items = []
+        while True:
+            page = {'page': {'startIndex': len(items), 'size': page_size}}
+            result = self.result(method, params + [page]) or {}
+            found = result.get('results') or []
+            items.extend(found)
+            if not found or len(items) >= (result.get('size') or 0):
+                return items
+
+    def get_attributes(self) -> list:
+        '''Every custom attribute's definition: name, type (TEXT, DATE, NUMERIC, ...),
+        isMultivalue and so on. NetX allows this to Producers and above.
+        See https://developer.netx.net/#getattributes'''
+
+        return self._all_pages('getAttributes', [])
+
+    def get_groups_by_user(self, user_id:int) -> list:
+        '''The groups a NetX user is in, as {"groupId": ..., "name": ...}.
+        See https://developer.netx.net/#getgroupsbyuser'''
+
+        return self._all_pages('getGroupsByUser', [int(user_id)])
+
     def get_folder_by_path(self, folder_path:str, data:list=None) -> dict:
         '''A folder, by its path; see https://developer.netx.net/#getfolderbypath'''
 

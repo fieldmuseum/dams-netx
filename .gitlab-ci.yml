@@ -1,0 +1,98 @@
+stages:
+  - build
+  - run
+
+default:
+  before_script:
+    - docker login -u $CI_REGISTRY_USER -p $CI_JOB_TOKEN $CI_REGISTRY
+
+variables:
+  # The version of the "netxio" generic package in this project's package registry, which
+  # holds netxio.jar. The jar is NetX's, so it isn't in the public GitHub repo.
+  NETXIO_VERSION: "1.0.0"
+
+# Builds the image on every push to the default branch, with the NetXIO jar in it. It holds
+# no secrets: the run job mounts them. The project mirrors every GitHub branch, and the
+# scheduled jobs run the latest image, so a branch that isn't merged mustn't build it.
+build:
+  stage: build
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - mkdir -p netxio
+    - >
+      curl --fail --silent --show-error --header "JOB-TOKEN: $CI_JOB_TOKEN"
+      --output netxio/netxio.jar
+      "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/netxio/$NETXIO_VERSION/netxio.jar"
+    - docker build --no-cache --pull -t $CI_REGISTRY_IMAGE:$CI_PIPELINE_ID -t $CI_REGISTRY_IMAGE:latest .
+    - docker push $CI_REGISTRY_IMAGE:latest
+    - docker push $CI_REGISTRY_IMAGE:$CI_PIPELINE_ID
+
+# Runs tasks_dams_netx.py against LIVE or TEST, named by DAMS_NETX_ENV: set on the schedule,
+# or on a pipeline run by hand. It reads EMu through the EMu REST API (EMU_SOURCE=api in
+# .env), so any runner with Docker that can reach EMu's API and NetX can run it.
+#
+# It syncs the EMu records changed from the day after DAMS_NETX_SYNCED_THROUGH to yesterday,
+# so a run that's missed or fails is made up by the next one. A LIVE run that succeeds moves
+# DAMS_NETX_SYNCED_THROUGH on, using the project access token in DAMS_NETX_STATE_TOKEN.
+# DAMS_NETX_SINCE and DAMS_NETX_UNTIL (YYYY-MM-DD), set on a pipeline run by hand, sync
+# other days. A run covers 31 days at most, unless DAMS_NETX_MAX_DAYS allows more.
+sync:
+  stage: run
+  rules:
+    - if: $DAMS_NETX_ENV
+  timeout: 6h
+  # One run at a time: two would ingest the same files
+  resource_group: dams-netx-sync
+  variables:
+    SECURE_FILES_DOWNLOAD_PATH: './secrets/'
+  script:
+    - |
+      UNTIL="${DAMS_NETX_UNTIL:-$(TZ=America/Chicago date -d yesterday +%F)}"
+      NEXT_DAY=""
+      if [ -n "$DAMS_NETX_SYNCED_THROUGH" ]; then
+        NEXT_DAY="$(date -d "$DAMS_NETX_SYNCED_THROUGH + 1 day" +%F)"
+      fi
+      SINCE="${DAMS_NETX_SINCE:-${NEXT_DAY:-$UNTIL}}"
+      if [[ "$SINCE" > "$UNTIL" ]]; then
+        echo "Nothing to sync: EMu is synced through $DAMS_NETX_SYNCED_THROUGH"
+        exit 0
+      fi
+      echo "Syncing EMu records changed from $SINCE to $UNTIL"
+    - curl -s https://gitlab.com/gitlab-org/incubation-engineering/mobile-devops/download-secure-files/-/raw/main/installer | bash
+    # The steps' folders are named by a date with no leading zeroes
+    - RUN_DATE="$(TZ=America/Chicago date +%Y-%-m-%-d)"
+    - mkdir -p logs
+    # Runs as the runner's user, so the logs it writes are the job's to keep.
+    # REPORT_EMAIL_TO, set on the schedule, is who gets the report; REPORT_SLACK_WEBHOOK, a
+    # masked CI/CD variable, is the Slack webhook it posts to.
+    - >
+      docker run --rm --pull always
+      --user "$(id -u):$(id -g)" -e HOME=/tmp
+      -v "$CI_PROJECT_DIR/secrets/dams-netx.env:/app/.env:ro"
+      -v "$CI_PROJECT_DIR/secrets:/run/secrets:ro"
+      -v "$CI_PROJECT_DIR/logs:/app/data/logs"
+      -e DAMS_NETX_SINCE="$SINCE" -e DAMS_NETX_UNTIL="$UNTIL" -e DAMS_NETX_MAX_DAYS
+      -e REPORT_EMAIL_TO -e REPORT_SLACK_WEBHOOK -e CI_JOB_URL
+      $CI_REGISTRY_IMAGE:latest "$DAMS_NETX_ENV" "$RUN_DATE" "$DAMS_NETX_ENV"
+    # Only a LIVE run that carried on from DAMS_NETX_SYNCED_THROUGH moves it on, so a run
+    # of other days by hand doesn't skip any
+    - |
+      if [ "$DAMS_NETX_ENV" = "LIVE" ]; then
+        if [ -z "$DAMS_NETX_SYNCED_THROUGH" ]; then
+          echo "DAMS_NETX_SYNCED_THROUGH isn't set, so it can't be moved on to $UNTIL"
+        elif [[ ! "$SINCE" > "$NEXT_DAY" ]] && [[ "$UNTIL" > "$DAMS_NETX_SYNCED_THROUGH" ]]; then
+          curl --fail --silent --show-error --output /dev/null --request PUT \
+            --header "PRIVATE-TOKEN: $DAMS_NETX_STATE_TOKEN" --form "value=$UNTIL" \
+            "$CI_API_V4_URL/projects/$CI_PROJECT_ID/variables/DAMS_NETX_SYNCED_THROUGH"
+          echo "DAMS_NETX_SYNCED_THROUGH is now $UNTIL"
+        fi
+      fi
+  after_script:
+    # Don't leave the secrets in the runner's build directory
+    - rm -rf "$CI_PROJECT_DIR/secrets"
+  artifacts:
+    when: always
+    paths:
+      - logs/
+    expire_in: 30 days

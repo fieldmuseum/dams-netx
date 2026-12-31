@@ -46,7 +46,7 @@ jobs:
         run: python -m compileall -q -x '(^|/)(venv|\.venv)/' .
 
       - name: Lint for errors (pylint --errors-only)
-        run: python -m pylint --errors-only --rcfile=.pylintrc utils tests *.py
+        run: python -m pylint --errors-only --rcfile=.pylintrc utils tests netx_emu_sync *.py
 
       - name: Run tests
         run: python -m pytest -ra

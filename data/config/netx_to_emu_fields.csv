@@ -1,0 +1,6 @@
+# NetX attributes that NetX owns and sync_emu_netx.py writes back to EMu.
+# One row per attribute: the NetX attribute name, then the EMu emultimedia column.
+# Only plain text columns and DetSubject_tab, AudSubjectOrientation_tab and
+# AudSubjectPart_tab are allowed (see netx_emu_sync/mapping.py). Listing an attribute
+# here also stops EMu -> NetX from overwriting it. Empty: nothing is written back.
+netx_attribute,emu_column

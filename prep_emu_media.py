@@ -16,6 +16,7 @@ import xml.etree.ElementTree as ET
 from exiftool import ExifToolHelper, exceptions
 from fabric import Connection
 from utils import emu_netx_map as emu_netx
+from utils import emu_rest
 from utils import setup
 
 
@@ -121,6 +122,9 @@ def main(live_or_test:str=None, input_date:str=None, netx_live_or_test:str=None)
             record_prep['irn'] = record['irn']
             record_prep['MulIdentifier'] = record['MulIdentifier']
             record_prep['AudIdentifier'] = record['AudIdentifier']
+            # The EMu API names a media file by its MIME type and format too
+            record_prep['MulMimeType'] = record.get('MulMimeType')
+            record_prep['MulMimeFormat'] = record.get('MulMimeFormat')
             record_prep['prep_file'] = prep_file(record)
             record_prep['pathMove'] = pathmove(record, dept_csv)
             records_prep_file.append(record_prep)
@@ -132,51 +136,18 @@ def main(live_or_test:str=None, input_date:str=None, netx_live_or_test:str=None)
         # Copy all files to correct location, this should happen before we create
         # the CSV to confirm that the files are actually there.
         # If this step fails, raise an exception so the CSV isn't created.
-        # copy_files(records_prep_file, full_prefix, dest_prefix, connxn)
-        with Connection(host=config['ORIGIN_IP'], user=config['ORIGIN_USER']) as connxn:
+        # With EMU_SOURCE=api, the files come from the EMu REST API; otherwise, over SSH
+        # from the EMu server's multimedia folders.
+        if config.get('EMU_SOURCE') == 'api':
+            with emu_rest.EMuRestClient.from_config(config) as emu:
+                copy_files(api_fetcher(emu), records_prep_file, dest_prefix,
+                           retry_clean_names=False)
 
-            connxn.run('hostname')
-
-            # Copy source-files to staging area & Rename them
-
-            for prep_record in records_prep_file:
-
-                dest_path = dest_prefix + prep_record['pathMove'] + prep_record['prep_file']
-
-                copy_file_to_staging(
-                    connxn=connxn,
-                    prep_record=prep_record,
-                    filename=prep_record['MulIdentifier'],
-                    from_prefix=full_prefix,
-                    dest_path=dest_path
-                    )
-
-                if os.path.isfile(dest_path):
-                    if os.path.getsize(dest_path) < 1:
-
-                        file_name = emu_netx.clean_emu_filename(prep_record['MulIdentifier'])
-
-                        copy_file_to_staging(
-                            connxn=connxn,
-                            prep_record=prep_record,
-                            filename=file_name,
-                            from_prefix=full_prefix,
-                            dest_path=dest_path
-                        )
-
-            # Set up fields for CSV
-            csv_records = []
-            for record in records_prep_file:
-                csv_r = {}
-                # csv_r['AudIdentifier'] = record['AudIdentifier']
-                csv_r['file'] = record['prep_file']
-                csv_r['pathMove'] = record['pathMove']
-                csv_r['Identifier'] = record['AudIdentifier']
-                csv_records.append(csv_r)
-
-            # Validate that the copied files actually exist where we say they
-            # do in the prep_file value for the CSV file.
-            validate_files_copied(csv_records, dest_prefix)
+        else:
+            with Connection(host=config['ORIGIN_IP'], user=config['ORIGIN_USER']) as connxn:
+                connxn.run('hostname')
+                copy_files(ssh_fetcher(connxn, full_prefix), records_prep_file, dest_prefix,
+                           retry_clean_names=True)
 
     except IndexError as idx_err:
         # Account for empty input-dir
@@ -194,27 +165,75 @@ def main(live_or_test:str=None, input_date:str=None, netx_live_or_test:str=None)
     setup.stop_log_dams_netx()
 
 
+def ssh_fetcher(connxn, from_prefix:str):
+    '''A fetch function that copies a file over SSH from EMu's multimedia folders'''
+
+    def fetch(prep_record:dict, filename:str, dest_path:str) -> str:
+        full_path = from_prefix + irn_dir(prep_record['irn']) + filename
+        connxn.get(remote=full_path, local=dest_path, preserve_mode=False)
+        return full_path
+
+    return fetch
+
+
+def api_fetcher(emu):
+    '''A fetch function that downloads a file from the EMu REST API'''
+
+    def fetch(prep_record:dict, filename:str, dest_path:str) -> str:
+        emu.download_media(prep_record['irn'], prep_record['MulMimeType'],
+                           prep_record['MulMimeFormat'], filename, dest_path)
+        return f'EMu API media of multimedia {prep_record["irn"]} ({filename})'
+
+    return fetch
+
+
+def copy_files(fetch, records_prep_file:list, dest_prefix:str, retry_clean_names:bool):
+    '''Copy each record's file to the staging area, renamed, then check they're all
+    there. fetch(prep_record, filename, dest_path) copies one file.'''
+
+    for prep_record in records_prep_file:
+
+        dest_path = dest_prefix + prep_record['pathMove'] + prep_record['prep_file']
+
+        copy_file_to_staging(fetch, prep_record, prep_record['MulIdentifier'], dest_path)
+
+        # Over SSH, an empty copy may mean the file is saved under a cleaned-up name
+        if retry_clean_names and os.path.isfile(dest_path) and os.path.getsize(dest_path) < 1:
+            file_name = emu_netx.clean_emu_filename(prep_record['MulIdentifier'])
+            copy_file_to_staging(fetch, prep_record, file_name, dest_path)
+
+    # Set up fields for CSV
+    csv_records = []
+    for record in records_prep_file:
+        csv_r = {}
+        csv_r['file'] = record['prep_file']
+        csv_r['pathMove'] = record['pathMove']
+        csv_r['Identifier'] = record['AudIdentifier']
+        csv_records.append(csv_r)
+
+    # Validate that the copied files actually exist where we say they
+    # do in the prep_file value for the CSV file.
+    validate_files_copied(csv_records, dest_prefix)
+
+
 def copy_file_to_staging(
-    connxn,
+    fetch,
     prep_record:dict,
     filename:str,
-    from_prefix:str,
     dest_path:str
     ):
     '''
-    Copy file from remote server to staging location
+    Copy a file to the staging location with fetch, and tag it with its identifier
     '''
 
-    dirs = irn_dir(prep_record['irn'])
-
-    full_path = from_prefix + dirs + filename
+    full_path = filename
 
     # Copy file to the new location for prep_file
     if not os.path.exists(dest_path):
         os.makedirs(os.path.dirname(dest_path), exist_ok=True)
 
     try:
-        connxn.get(remote=full_path, local=dest_path, preserve_mode=False)
+        full_path = fetch(prep_record, filename, dest_path)
         log_message = f'Full origin path = {full_path} | Destination path = {dest_path}'
         print(log_message)
         logging.info(log_message)
