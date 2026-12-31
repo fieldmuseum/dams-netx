@@ -182,7 +182,9 @@ def run(args, config:dict, emu, netx, report:rpt.SyncReport=None) -> rpt.SyncRep
             logging.info('No NetX attributes are listed to write back to EMu in %s, so '
                          'NetX → EMu has nothing to do', writeback_csv)
         else:
-            to_emu = NetxToEmu(emu, netx, writeback, apply=args.apply)
+            to_emu = NetxToEmu(emu, netx, writeback, apply=args.apply,
+                               human_group=config.get('NETX_HUMAN_GROUP') or None,
+                               emu_time_zone=config.get('EMU_TIME_ZONE') or None)
             assets = (to_emu.assets_by_id(args.asset_ids) if args.asset_ids
                       else to_emu.changed_assets(args.since, args.until))
             to_emu.run(assets, report)

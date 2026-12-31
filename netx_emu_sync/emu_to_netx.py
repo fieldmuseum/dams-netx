@@ -118,6 +118,8 @@ class EmuToNetx:  # pylint: disable=too-many-instance-attributes
         self.work_dir = work_dir
         self.root_folder = root_folder or ''
         self.builder = exports.Builder(emu)
+        self._netx_attributes = None
+        self._netx_attributes_read = False
 
     def run(self, records, report:rpt.SyncReport=None) -> rpt.SyncReport:
         '''Sync every record, adding a result for each to the report'''
@@ -142,22 +144,63 @@ class EmuToNetx:  # pylint: disable=too-many-instance-attributes
             result.message = f'{type(err).__name__}: {err}'
             return result
 
+    def netx_attributes(self):
+        '''
+        The names of the custom attributes NetX has, read once per run; None if NetX
+        won't list them. The DSS map can name attributes a NetX doesn't have (TEST NetX
+        has no IRN), and setting or searching one is an error.
+        '''
+
+        if not self._netx_attributes_read:
+            self._netx_attributes_read = True
+            try:
+                names = {definition.get('name') for definition in self.netx.get_attributes()}
+            except NetXApiError as err:
+                logging.warning('NetX would not list its attributes, so the sync cannot '
+                                'leave out attributes NetX lacks: %s', err)
+                names = set()
+            # An empty list means NetX didn't say, not that it has no attributes
+            self._netx_attributes = frozenset(names) if names else None
+
+            if self._netx_attributes is not None:
+                lacking = sorted(set(self.attribute_map.values()) - self._netx_attributes)
+                if lacking:
+                    logging.warning('The DSS map names attributes NetX does not have, so the '
+                                    'sync leaves them out: %s', ', '.join(lacking))
+        return self._netx_attributes
+
+    def has_attribute(self, name:str) -> bool:
+        '''Whether NetX has an attribute; True when NetX won't say'''
+
+        names = self.netx_attributes()
+        return names is None or name in names
+
     def desired_attributes(self, dss:dict) -> dict:
-        '''{NetX attribute: [values]} as the nightly DSS run would set them'''
+        '''{NetX attribute: [values]} as the nightly DSS run would set them, leaving out
+        attributes NetX doesn't have'''
 
         return {attribute: mapping.dss_value_to_netx(dss[column])
-                for column, attribute in self.attribute_map.items() if column in dss}
+                for column, attribute in self.attribute_map.items()
+                if column in dss and self.has_attribute(attribute)}
 
     def find_assets(self, file_name:str, irn:str) -> list:
-        '''The NetX assets for a record: by file name, or else by IRN attribute'''
+        '''The NetX assets for a record: by file name, or else by IRN attribute (if NetX
+        has one)'''
 
         assets = []
         if file_name:
             assets = list(self.netx.iter_query([exact_clause('fileName', file_name)],
                                                data=ASSET_DATA))
-        if not assets and irn:
-            assets = list(self.netx.iter_query([exact_clause(IRN_ATTRIBUTE, irn)],
-                                               data=ASSET_DATA))
+        if not assets and irn and self.has_attribute(IRN_ATTRIBUTE):
+            try:
+                assets = list(self.netx.iter_query([exact_clause(IRN_ATTRIBUTE, irn)],
+                                                   data=ASSET_DATA))
+            except NetXApiError as err:
+                if err.code != 101:
+                    raise
+                # NetX gives "101 Invalid parameter" for an attribute it doesn't have
+                raise NetXApiError(f'NetX refused a search on the {IRN_ATTRIBUTE} attribute, '
+                                   f'which it may not have ({err})', code=err.code) from err
         return assets
 
     def _sync(self, record:dict, data:dict, result:rpt.SyncResult) -> rpt.SyncResult:
@@ -248,7 +291,12 @@ class EmuToNetx:  # pylint: disable=too-many-instance-attributes
 
         if not self.media:
             result.action = rpt.MISSING
-            result.message = 'NetX has no asset for this file (import it with --media)'
+            searched = f'named {result.file_name}'
+            if result.irn and self.has_attribute(IRN_ATTRIBUTE):
+                searched += f' or with {IRN_ATTRIBUTE} {result.irn}'
+            elif result.irn:
+                searched += f' (NetX has no {IRN_ATTRIBUTE} attribute to search by)'
+            result.message = f'NetX has no asset {searched}; --media would import it'
             return result
 
         folder = folder_path(data, self.dept_csv, self.root_folder)

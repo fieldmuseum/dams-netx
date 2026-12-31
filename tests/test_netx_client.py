@@ -302,3 +302,34 @@ def test_convert_date_for_netx_rejects_bad_dates():
 
     with pytest.raises(ValueError):
         netx_api.convert_date_for_netx('01/02/2024')
+
+
+def test_get_attributes_reads_every_page():
+    '''get_attributes asks getAttributes for pages until it has every definition'''
+
+    session = FakeSession([
+        rpc_result({'results': [{'name': 'Title', 'type': 'TEXT'}] * 100, 'size': 101}),
+        rpc_result({'results': [{'name': 'Date Created', 'type': 'DATE'}], 'size': 101}),
+    ])
+    client = netx_api.NetXClient('https://n/api/', 'tok', session=session)
+
+    definitions = client.get_attributes()
+
+    assert len(definitions) == 101
+    assert [call['json']['method'] for call in session.calls] == ['getAttributes'] * 2
+    assert [call['json']['params'][0]['page']['startIndex']
+            for call in session.calls] == [0, 100]
+
+
+def test_get_groups_by_user_names_the_user():
+    '''get_groups_by_user sends the user id, then the page'''
+
+    session = FakeSession([rpc_result({'results': [{'groupId': 3, 'name': 'Human'}],
+                                       'size': 1})])
+    client = netx_api.NetXClient('https://n/api/', 'tok', session=session)
+
+    assert client.get_groups_by_user('42') == [{'groupId': 3, 'name': 'Human'}]
+    call, = session.calls
+    assert call['json']['method'] == 'getGroupsByUser'
+    assert call['json']['params'][0] == 42
+    assert call['json']['params'][1]['page']['startIndex'] == 0

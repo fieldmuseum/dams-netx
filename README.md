@@ -110,7 +110,10 @@ without waiting for the nightly exports:
 - `emu-to-netx` sets NetX assets' attributes from their EMu multimedia records, exactly as
   the nightly DSS run would, and with `--media` imports the files NetX doesn't have yet.
 - `netx-to-emu` writes back to EMu only the NetX attributes listed in
-  `data/config/netx_to_emu_fields.csv` (none, until someone lists them).
+  `data/config/netx_to_emu_fields.csv` (none, until someone lists them), and only from
+  assets changed in NetX after their EMu record by a member of NetX's `Human` group.
+  NetX's API doesn't say who edited an asset, so for now nothing is copied (see gap
+  SYNC-17 in the doc below).
 - `both` runs `netx-to-emu`, then `emu-to-netx`.
 
 ```

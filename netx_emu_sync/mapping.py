@@ -13,6 +13,7 @@ columns and columns whose value is transformed on the way to NetX are refused.
 from __future__ import annotations
 
 import csv
+import datetime
 import io
 import os
 from utils import emu_netx_map
@@ -123,16 +124,44 @@ def normalize_netx_values(values) -> list:
     return [str(value).strip() for value in values if str(value).strip()]
 
 
+# How dates are written: YYYY-MM-DD by EMu and the DSS file, MM/DD/YYYY by NetX when it
+# returns a DATE attribute
+DATE_FORMATS = ('%Y-%m-%d', '%m/%d/%Y')
+
+
+def as_date(text):
+    '''A value written as a date in one of DATE_FORMATS, as a date; else None'''
+
+    for date_format in DATE_FORMATS:
+        try:
+            return datetime.datetime.strptime(str(text).strip(), date_format).date()
+        except ValueError:
+            continue
+    return None
+
+
+def same_dates(first:list, second:list) -> bool:
+    '''Whether two lists of values match item by item, with dates compared as days
+    however each is written'''
+
+    if not first or len(first) != len(second):
+        return False
+    return all(one == other or (as_date(one) is not None and as_date(one) == as_date(other))
+               for one, other in zip(first, second))
+
+
 def same_values(first, second) -> bool:
     '''
     Whether two attribute values hold the same text. ["a, b"] and ["a", "b"] count as
     the same: unquoted text with commas is one DSS value, but NetX may store it split
-    into several if the attribute takes many values.
+    into several if the attribute takes many values. Dates count as the same when they
+    are the same day, so EMu's 2013-11-26 matches NetX's 11/26/2013.
     '''
 
     first = normalize_netx_values(first)
     second = normalize_netx_values(second)
-    return first == second or ', '.join(first) == ', '.join(second)
+    return (first == second or ', '.join(first) == ', '.join(second)
+            or same_dates(first, second))
 
 
 def attribute_changes(desired:dict, current:dict) -> dict:

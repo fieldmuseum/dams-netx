@@ -15,7 +15,8 @@ import prep_emu_media
 from netx_emu_sync import cli, emu_records, mapping
 from netx_emu_sync import report as rpt
 from netx_emu_sync.emu_to_netx import EmuToNetx, folder_path, imported_asset_id
-from netx_emu_sync.netx_to_emu import NetxToEmu, day_bounds_ms, modified_query
+from netx_emu_sync.netx_to_emu import (NetxToEmu, day_bounds_ms, emu_modified,
+                                       modified_query, netx_modified)
 from utils import emu_netx_map
 from utils.emu_rest import irn_from_id
 from utils.netx_api import NetXApiError
@@ -29,6 +30,14 @@ DEPARTMENT_CSV = os.path.join('data', 'config', 'SecDepartment_hierarchy.csv')
 
 FILE_1 = 'cd382b6e-9045-4727-8581-86b2ad2bdb0b.jpg'
 FILE_2 = 'e0e197ee-03c7-4d1d-a248-fceec06e8f66.jpg'
+
+# NetX user ids: one in the Human group, one API account
+HUMAN_USER = 7
+API_USER = 8
+GROUPS = {HUMAN_USER: ['Human', 'Everyone'], API_USER: ['WebAPI', 'Everyone']}
+# When the fake assets were last changed in NetX: after the sample records' AdmDateModified
+NETX_EDITED = int(datetime.datetime(2026, 12, 20, 12, tzinfo=datetime.timezone.utc)
+                  .timestamp() * 1000)
 
 
 # # # Fakes
@@ -71,14 +80,19 @@ class SyncFakeEMu(FakeEMu):
 class FakeNetX:
     '''Enough of utils.netx_api.NetXClient for the sync, holding assets in memory'''
 
-    def __init__(self, assets=None, folders=None):
+    def __init__(self, assets=None, folders=None, definitions=None, groups=None):
         self.assets = {asset['id']: copy.deepcopy(asset) for asset in assets or []}
         self.folders = folders if folders is not None else {'Botany': 11, 'Zoology': 12}
+        # Attribute names NetX has; None stands for a NetX that won't list them
+        self.definitions = definitions
+        self.groups = groups if groups is not None else GROUPS
+        self.group_lookups = []
         self.set_calls = []
         self.imports = []
         self.reimports = []
         self.next_id = 9000
         self.fail_on = set()
+        self.fail_code = None
 
     def iter_query(self, query, data=None):
         clause = query[0]
@@ -87,7 +101,7 @@ class FakeNetX:
         exact = clause['exact']
         name = exact.get('field') or exact.get('attribute')
         if name in self.fail_on:
-            raise NetXApiError('NetX is down')
+            raise NetXApiError('NetX is down', code=self.fail_code)
         if name == 'fileName':
             return iter([a for a in self.assets.values() if a['fileName'] == exact['value']])
         return iter([a for a in self.assets.values()
@@ -98,6 +112,14 @@ class FakeNetX:
 
     def get_asset_attributes(self, asset_id):
         return copy.deepcopy(self.assets[asset_id]['attributes'])
+
+    def get_attributes(self):
+        return [{'name': name, 'type': 'TEXT'} for name in self.definitions or []]
+
+    def get_groups_by_user(self, user_id):
+        self.group_lookups.append(user_id)
+        return [{'groupId': index, 'name': name}
+                for index, name in enumerate(self.groups.get(user_id, []))]
 
     def set_asset_attributes(self, asset_id, attributes):
         self.set_calls.append((asset_id, copy.deepcopy(attributes)))
@@ -123,9 +145,9 @@ class FakeNetX:
         return {}
 
 
-def asset(asset_id, file_name, **attributes):
-    '''A NetX asset as getAssetsByQuery returns it with asset.attributes'''
-    return {'id': asset_id, 'fileName': file_name,
+def asset(asset_id, file_name, mod_date=NETX_EDITED, **attributes):
+    '''A NetX asset as getAssetsByQuery returns it with asset.base and asset.attributes'''
+    return {'id': asset_id, 'fileName': file_name, 'modDate': mod_date,
             'attributes': {name: list(values) for name, values in attributes.items()}}
 
 
@@ -173,6 +195,22 @@ def test_same_values_ignores_how_netx_split_text_with_commas():
     assert mapping.same_values([], None)
     assert not mapping.same_values(['a'], ['b'])
     assert not mapping.same_values(['a', 'b'], ['b', 'a'])
+
+
+def test_same_values_compares_dates_by_day():
+    assert mapping.same_values(['2013-11-26'], ['11/26/2013'])
+    assert mapping.same_values(['2013-11-26', 'x'], ['11/26/2013', 'x'])
+    assert not mapping.same_values(['2013-11-26'], ['11/27/2013'])
+    assert not mapping.same_values(['2013-11-26', 'x'], ['11/26/2013', 'y'])
+    assert mapping.as_date('11/26/2013') == datetime.date(2013, 11, 26)
+    assert mapping.as_date('not a date') is None
+
+
+def test_attribute_changes_ignore_how_a_date_is_written():
+    desired = {'Date Inserted in EMu': ['2013-11-26'], 'Date Modified in EMu': ['2026-10-08']}
+    current = {'Date Inserted in EMu': ['11/26/2013'], 'Date Modified in EMu': ['06/10/2022']}
+    assert mapping.attribute_changes(desired, current) == {
+        'Date Modified in EMu': ['2026-10-08']}
 
 
 def test_attribute_changes_lists_only_differences():
@@ -331,6 +369,68 @@ def test_emu_to_netx_without_media_reports_missing_assets():
     assert result.file_name == FILE_1
 
 
+def test_emu_to_netx_missing_says_what_was_searched():
+    result = emu_to_netx(SyncFakeEMu(), FakeNetX()).sync_record(MM_1)
+    assert result.message == (f'NetX has no asset named {FILE_1} or with IRN 1213735; '
+                              '--media would import it')
+
+
+def test_emu_to_netx_does_not_search_an_irn_attribute_netx_lacks():
+    netx = FakeNetX(definitions=['Title'])
+    netx.fail_on = {'IRN'}  # a search on it would be an error
+    result = emu_to_netx(SyncFakeEMu(), netx).sync_record(MM_1)
+    assert result.action == rpt.MISSING
+    assert result.message == (f'NetX has no asset named {FILE_1} (NetX has no IRN attribute '
+                              'to search by); --media would import it')
+
+
+def test_emu_to_netx_explains_a_refused_irn_search():
+    netx = FakeNetX()
+    netx.fail_on = {'IRN'}
+    netx.fail_code = 101  # NetX's "Invalid parameter", as for an attribute it doesn't have
+    result = emu_to_netx(SyncFakeEMu(), netx).sync_record(MM_1)
+    assert result.action == rpt.ERROR
+    assert 'refused a search on the IRN attribute' in result.message
+
+
+def test_emu_to_netx_leaves_out_attributes_netx_lacks(caplog):
+    lacking = {'IRN', 'Title'}
+    names = set(mapping.load_attribute_map(DSS_XML).values()) - lacking
+    netx = FakeNetX([asset(1, FILE_1)], definitions=sorted(names))
+
+    report = emu_to_netx(SyncFakeEMu(), netx, apply=True).run([MM_1, MM_2])
+
+    updated, missing = report.results
+    assert updated.action == rpt.UPDATED
+    assert not lacking & set(updated.changes)
+    assert not lacking & set(netx.set_calls[0][1])
+    assert missing.action == rpt.MISSING
+    warnings = [r.getMessage() for r in caplog.records if 'NetX does not have' in r.getMessage()]
+    assert warnings == ['The DSS map names attributes NetX does not have, so the sync leaves '
+                        'them out: IRN, Title']
+
+
+def test_emu_to_netx_carries_on_when_netx_will_not_list_attributes(caplog):
+    class RefusingNetX(FakeNetX):
+        def get_attributes(self):
+            raise NetXApiError('203 Insufficient user level to execute command', code=203)
+
+    netx = RefusingNetX([asset(1, FILE_1, IRN=['1213735'])])
+    result = emu_to_netx(SyncFakeEMu(), netx).sync_record(MM_1)
+    assert result.action == rpt.WOULD_UPDATE
+    assert 'would not list its attributes' in caplog.text
+
+
+def test_emu_to_netx_dates_written_netx_style_are_not_changes():
+    # NetX returns DATE attributes as MM/DD/YYYY; MM_1 was inserted on 2015-10-13
+    netx = FakeNetX([asset(1, FILE_1, IRN=['1213735'],
+                           **{'Date Inserted in EMu': ['10/13/2015'],
+                              'Date Modified in EMu': ['01/02/2020']})])
+    result = emu_to_netx(SyncFakeEMu(), netx).sync_record(MM_1)
+    assert 'Date Inserted in EMu' not in result.changes
+    assert result.changes['Date Modified in EMu'] == ['2021-06-02']
+
+
 def test_emu_to_netx_media_dry_run_names_the_folder():
     netx = FakeNetX()
     sync = emu_to_netx(SyncFakeEMu(), netx, media=True, root_folder='/Multimedia/')
@@ -406,9 +506,15 @@ def test_imported_asset_id_from_import_responses():
 WRITEBACK = {'Subjects': 'DetSubject_tab', 'Title': 'MulTitle'}
 
 
+def netx_to_emu(emu, netx=None, editor=HUMAN_USER, **options):
+    '''The NetX → EMu sync, told that `editor` last edited every asset'''
+    return NetxToEmu(emu, netx or FakeNetX(), WRITEBACK, last_editor=lambda asset_: editor,
+                     **options)
+
+
 def test_netx_to_emu_dry_run_builds_the_patch():
     emu = SyncFakeEMu()
-    sync = NetxToEmu(emu, FakeNetX(), WRITEBACK)
+    sync = netx_to_emu(emu)
     result = sync.sync_asset(asset(1, FILE_1, IRN=['1213735'], Subjects=['Seed Plants', 'New'],
                                    Title=['V0359485F']))
 
@@ -420,7 +526,7 @@ def test_netx_to_emu_dry_run_builds_the_patch():
 
 def test_netx_to_emu_apply_patches_only_the_changed_columns():
     emu = SyncFakeEMu()
-    sync = NetxToEmu(emu, FakeNetX(), WRITEBACK, apply=True)
+    sync = netx_to_emu(emu, apply=True)
     result = sync.sync_asset(asset(1, FILE_1, IRN=['1213735'], Subjects=['Seed Plants', 'New'],
                                    Title=['V0359485F']))
 
@@ -434,14 +540,14 @@ def test_netx_to_emu_apply_patches_only_the_changed_columns():
 
 def test_netx_to_emu_never_clears_emu_from_an_empty_value():
     emu = SyncFakeEMu()
-    result = NetxToEmu(emu, FakeNetX(), WRITEBACK, apply=True).sync_asset(
+    result = netx_to_emu(emu, apply=True).sync_asset(
         asset(1, FILE_1, IRN=['1213735'], Subjects=[], Title=['']))
     assert result.action == rpt.UNCHANGED
     assert not emu.requests
 
 
 def test_netx_to_emu_matches_by_identifier_without_an_irn():
-    result = NetxToEmu(SyncFakeEMu(), FakeNetX(), WRITEBACK).sync_asset(
+    result = netx_to_emu(SyncFakeEMu()).sync_asset(
         asset(1, FILE_2, Title=['A new title']))
     assert result.irn == '2019480'
     assert result.changes == {'MulTitle': 'A new title'}
@@ -449,7 +555,7 @@ def test_netx_to_emu_matches_by_identifier_without_an_irn():
 
 def test_netx_to_emu_conflict_when_irn_and_identifier_disagree():
     emu = SyncFakeEMu()
-    result = NetxToEmu(emu, FakeNetX(), WRITEBACK, apply=True).sync_asset(
+    result = netx_to_emu(emu, apply=True).sync_asset(
         asset(1, FILE_2, IRN=['1213735'], Title=['x']))
     assert result.action == rpt.CONFLICT
     assert not emu.requests
@@ -459,7 +565,7 @@ def test_netx_to_emu_conflict_when_an_identifier_is_on_two_records():
     twin = copy.deepcopy(MM_2)
     twin['id'] = 'emu:/fmnh/emultimedia/5'
     emu = SyncFakeEMu([MM_1, MM_2, twin])
-    result = NetxToEmu(emu, FakeNetX(), WRITEBACK).sync_asset(asset(1, FILE_2, Title=['x']))
+    result = netx_to_emu(emu).sync_asset(asset(1, FILE_2, Title=['x']))
     assert result.action == rpt.CONFLICT
     assert result.irn == '2019480,5'
 
@@ -469,16 +575,101 @@ def test_netx_to_emu_conflict_when_an_identifier_is_on_two_records():
     ({'Identifier': ['no-such-identifier']}, 'no EMu record'),
 ])
 def test_netx_to_emu_reports_assets_with_no_emu_record(attributes, reason):
-    result = NetxToEmu(SyncFakeEMu(), FakeNetX(), WRITEBACK).sync_asset(
+    result = netx_to_emu(SyncFakeEMu()).sync_asset(
         asset(1, 'x.jpg', **attributes))
     assert result.action == rpt.MISSING
     assert reason in result.message
 
 
 def test_netx_to_emu_error_when_an_atom_gets_many_values():
-    result = NetxToEmu(SyncFakeEMu(), FakeNetX(), WRITEBACK).sync_asset(
+    result = netx_to_emu(SyncFakeEMu()).sync_asset(
         asset(1, FILE_1, IRN=['1213735'], Title=['one', 'two']))
     assert result.action == rpt.ERROR
+
+
+def test_netx_to_emu_copies_nothing_when_netx_cannot_say_who_edited():
+    emu = SyncFakeEMu()
+    result = NetxToEmu(emu, FakeNetX(), WRITEBACK, apply=True).sync_asset(
+        asset(1, FILE_1, IRN=['1213735'], Title=['Edited']))
+    assert result.action == rpt.SKIPPED
+    assert result.changes == {'MulTitle': 'Edited'}
+    assert "doesn't report who last edited the asset" in result.message
+    assert not emu.requests
+
+
+def test_netx_to_emu_copies_nothing_edited_outside_the_human_group():
+    emu = SyncFakeEMu()
+    result = netx_to_emu(emu, editor=API_USER, apply=True).sync_asset(
+        asset(1, FILE_1, IRN=['1213735'], Title=['Edited']))
+    assert result.action == rpt.SKIPPED
+    assert result.message == ('NetX user 8 last edited the asset and is not in the Human '
+                              'group, so nothing is copied')
+    assert not emu.requests
+
+
+def test_netx_to_emu_human_group_is_a_setting():
+    result = netx_to_emu(SyncFakeEMu(), editor=API_USER, human_group='WebAPI').sync_asset(
+        asset(1, FILE_1, IRN=['1213735'], Title=['Edited']))
+    assert result.action == rpt.WOULD_UPDATE
+
+
+def test_netx_to_emu_asks_for_each_editors_groups_once():
+    netx = FakeNetX()
+    netx_to_emu(SyncFakeEMu(), netx).run([asset(1, FILE_1, IRN=['1213735'], Title=['a']),
+                                         asset(2, FILE_2, Title=['b'])])
+    assert netx.group_lookups == [HUMAN_USER]
+
+
+def test_netx_to_emu_unchanged_assets_need_no_group_lookup():
+    netx = FakeNetX()
+    result = netx_to_emu(SyncFakeEMu(), netx).sync_asset(
+        asset(1, FILE_1, IRN=['1213735'], Title=['V0359485F']))
+    assert result.action == rpt.UNCHANGED
+    assert not netx.group_lookups
+
+
+def test_netx_to_emu_copies_nothing_when_emu_changed_later():
+    # MM_1 was last modified in EMu on 2021-06-02 at 13:41:08
+    emu = SyncFakeEMu()
+    before = int(datetime.datetime(2020, 1, 1, tzinfo=datetime.timezone.utc).timestamp() * 1000)
+    result = netx_to_emu(emu, apply=True).sync_asset(
+        asset(1, FILE_1, mod_date=before, IRN=['1213735'], Title=['Edited']))
+    assert result.action == rpt.SKIPPED
+    assert result.message.startswith('EMu changed the record (2021-06-02 13:41) after NetX')
+    assert not emu.requests
+
+
+@pytest.mark.parametrize('seconds_later, action', [(0, rpt.SKIPPED), (1, rpt.WOULD_UPDATE)])
+def test_netx_to_emu_needs_netx_to_be_newer_in_emus_time_zone(seconds_later, action):
+    # 13:41:08 on 2021-06-02 in Chicago (CDT, UTC-5) is 18:41:08 UTC
+    emu_time = datetime.datetime(2021, 6, 2, 18, 41, 8, tzinfo=datetime.timezone.utc)
+    mod_date = int((emu_time.timestamp() + seconds_later) * 1000)
+    result = netx_to_emu(SyncFakeEMu(), emu_time_zone='America/Chicago').sync_asset(
+        asset(1, FILE_1, mod_date=mod_date, IRN=['1213735'], Title=['Edited']))
+    assert result.action == action
+
+
+def test_netx_to_emu_needs_a_netx_modification_date():
+    result = netx_to_emu(SyncFakeEMu()).sync_asset(
+        asset(1, FILE_1, mod_date=None, IRN=['1213735'], Title=['Edited']))
+    assert result.action == rpt.SKIPPED
+    assert 'no modification date' in result.message
+
+
+def test_modification_times():
+    utc = datetime.timezone.utc
+    assert emu_modified({'AdmDateModified': '2021-06-02', 'AdmTimeModified': '13:41:08'},
+                        'America/Chicago') == datetime.datetime(2021, 6, 2, 18, 41, 8, tzinfo=utc)
+    # With no time, the end of the day
+    assert emu_modified({'AdmDateModified': '2021-06-02'}).time() == datetime.time.max
+    assert emu_modified({}) is None
+    assert netx_modified({'modDate': 0}) == datetime.datetime(1970, 1, 1, tzinfo=utc)
+    assert netx_modified({}) is None
+
+
+def test_netx_to_emu_refuses_an_unknown_time_zone():
+    with pytest.raises(ValueError, match='EMU_TIME_ZONE'):
+        netx_to_emu(SyncFakeEMu(), emu_time_zone='Not/A_Zone')
 
 
 def test_netx_window_covers_whole_days():
@@ -580,7 +771,11 @@ def test_run_both_directions_over_a_window(tmp_path):
     report = cli.run(args, sync_config(tmp_path, [['Subjects', 'DetSubject_tab']]), emu, netx)
 
     by_direction = {(r.direction, r.irn): r for r in report.results}
-    assert by_direction[(rpt.NETX_TO_EMU, '1213735')].action == rpt.WOULD_UPDATE
+    # NetX can't say who edited the asset, so the command line copies nothing to EMu
+    to_emu = by_direction[(rpt.NETX_TO_EMU, '1213735')]
+    assert to_emu.action == rpt.SKIPPED
+    assert to_emu.changes == {'DetSubject_tab': ['Edited in NetX']}
+    assert "doesn't report who last edited" in to_emu.message
     assert 'Subjects' not in by_direction[(rpt.EMU_TO_NETX, '1213735')].changes
     assert by_direction[(rpt.EMU_TO_NETX, '2019480')].action == rpt.MISSING
     assert ('emultimedia', {'AND': [
@@ -594,6 +789,23 @@ def test_run_with_no_writeback_skips_netx_to_emu(tmp_path):
     report = cli.run(cli.parse_args(['netx-to-emu']), sync_config(tmp_path), SyncFakeEMu(),
                      netx)
     assert report.results == []
+
+
+def test_run_passes_the_human_group_and_emu_time_zone(tmp_path, monkeypatch):
+    made = {}
+
+    class SpyNetxToEmu(NetxToEmu):
+        def __init__(self, *args, **kwargs):
+            made.update(kwargs)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(cli, 'NetxToEmu', SpyNetxToEmu)
+    config = dict(sync_config(tmp_path, [['Title', 'MulTitle']]),
+                  NETX_HUMAN_GROUP='Staff', EMU_TIME_ZONE='America/Chicago')
+    cli.run(cli.parse_args(['netx-to-emu', '--asset-id', '1']), config, SyncFakeEMu(),
+            FakeNetX([asset(1, FILE_1, IRN=['1213735'])]))
+    assert made['human_group'] == 'Staff'
+    assert made['emu_time_zone'] == 'America/Chicago'
 
 
 def test_run_named_irns_fetches_them_afresh(tmp_path):

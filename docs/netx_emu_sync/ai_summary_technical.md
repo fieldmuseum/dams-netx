@@ -16,7 +16,7 @@ goes back from NetX to EMu. The sync does the same work record by record through
 | Direction | What it changes | Which records |
 |---|---|---|
 | `emu-to-netx` | NetX attributes, from the EMu multimedia record. With `--media`, imports the file of a record NetX has no asset for; with `--reimport --irn`, replaces a named asset's file. | Published multimedia changed in the window (PR #99's `published_multimedia` filter), or `--irn` |
-| `netx-to-emu` | Only the EMu columns listed in `data/config/netx_to_emu_fields.csv` (empty by default, so nothing) | Assets modified in the window (`modDate`), or `--asset-id` |
+| `netx-to-emu` | Only the EMu columns listed in `data/config/netx_to_emu_fields.csv` (empty by default, so nothing), and only from assets changed in NetX after the EMu record, by a member of NetX's `Human` group (see Design) | Assets modified in the window (`modDate`), or `--asset-id` |
 | `both` | `netx-to-emu`, then `emu-to-netx` | as above |
 
 ```
@@ -33,7 +33,35 @@ work: they run the new sync over the last two days (and change nothing without `
 
 Settings in `.env` (see `.env.example`): the existing `DSS_XML`, `CONDITIONS_CSV`,
 `DEPARTMENT_CSV`, `LOG_OUTPUT`, `[TEST_]EMU_API_*` and `[TEST_]NETX_API_*`, plus
-`NETX_EMU_WRITEBACK_CSV`, `NETX_MEDIA_ROOT_FOLDER` and `SYNC_WORK_DIR` (all optional).
+`NETX_EMU_WRITEBACK_CSV`, `NETX_MEDIA_ROOT_FOLDER`, `SYNC_WORK_DIR`, `NETX_HUMAN_GROUP`
+(default `Human`) and `EMU_TIME_ZONE` (the time zone of EMu's `AdmTimeModified`, e.g.
+`America/Chicago`; default this machine's), all optional.
+
+## Where each result is reported
+
+Every record (EMu → NetX) or asset (NetX → EMu) gets one result. Each result is:
+
+- one line in the run's log, `LOG_OUTPUT` + `sync_emu_netx-YYYYMMDD.log`, which is also
+  printed to the console (and so to a GitLab job's log), e.g.
+  `emu-to-netx missing | irn 1213735 | cd382b6e-….jpg | NetX has no asset named
+  cd382b6e-….jpg or with IRN 1213735; --media would import it`;
+- one row of the `--report` CSV (direction, action, irn, asset, file name, changes,
+  message);
+- counted in the summary logged at the end, one line per direction and result (e.g.
+  `emu-to-netx: 1 missing`, `emu-to-netx: 3 would-update`).
+
+| Result | Log level | Exit status |
+|---|---|---|
+| `updated`, `would-update`, `imported`, `would-import`, `reimported`, `would-reimport`, `unchanged` | INFO | 0 |
+| `skipped`: not published, no file, or (NetX → EMu) not copied, with the reason | INFO | 0 |
+| `missing`: an EMu record with no NetX asset, or an asset with no EMu record | INFO | 0 |
+| `conflict`, `error` | WARNING (counted by `utils/run_report.py`) | 1 |
+
+So an EMu record whose file isn't in NetX is a `missing` result, not an error: the message
+says what was searched (the file name, and the `IRN` attribute when NetX has one), and
+`--media` would import it. It is an `error` only if a search itself fails. Problems with a
+whole run are logged once as warnings: attributes the DSS map names that NetX doesn't
+have, or NetX refusing to list its attributes.
 
 ## Design
 
@@ -49,7 +77,8 @@ the API is the one the nightly DSS run would set:
 3. `mapping.dss_value_to_netx` converts a DSS value as NetX's DSS does: a quoted list
    (`"Botany","Zoology"`) becomes several values, anything else one value, and an empty
    value clears the attribute (the map uses `skip_null="false"`). Comparisons treat
-   `["a, b"]` and `["a", "b"]` as the same, in case NetX split unquoted text.
+   `["a, b"]` and `["a", "b"]` as the same, in case NetX split unquoted text, and dates as
+   the same day however they are written (EMu's `2013-11-26`, NetX's `11/26/2013`).
 4. Files are downloaded and prepared by `prep_emu_media.copy_file_to_staging` with PR
    #99's `api_fetcher`, so imports carry the same embedded identifier as NetXIO's.
 5. Clients: PR #99's `utils/emu_rest.EMuRestClient` for EMu (signed in once, signed out
@@ -63,10 +92,23 @@ names, publishing and security columns, audit columns and columns transformed on
 to NetX are refused (`mapping.PROTECTED_EMU_COLUMNS`). Because each field has one owner,
 the two directions don't undo each other, and a second run finds nothing to change.
 
+**When NetX's edits are copied to EMu.** A NetX-owned attribute that differs from EMu is
+copied only if both hold:
+1. NetX changed the asset after EMu last changed the record: the asset's `modDate` is
+   later than the record's `AdmDateModified` + `AdmTimeModified` (read in
+   `EMU_TIME_ZONE`; a record with no time counts as changed at the end of that day);
+2. the last edit was by a member of NetX's `Human` group (`NETX_HUMAN_GROUP`), so the
+   sync's own updates and other API accounts' never flow back to EMu.
+
+NetX's API doesn't say who last edited an asset (gap SYNC-17), so `NetxToEmu` takes a
+`last_editor` function and, without one, copies nothing: each asset with differences is
+`skipped` with that reason. Groups come from `getGroupsByUser`, asked once per user.
+
 **Matching.**
 - EMu → NetX: the asset whose file name is DSS's `NetxFilename` (AudIdentifier +
-  MulIdentifier's extension), else the asset whose `IRN` attribute is the irn. Two
-  assets, or an asset whose `IRN` is another record's, is a *conflict*.
+  MulIdentifier's extension), else the asset whose `IRN` attribute is the irn, if NetX
+  has an `IRN` attribute. Two assets, or an asset whose `IRN` is another record's, is a
+  *conflict*.
 - NetX → EMu: the record whose irn is the asset's `IRN` attribute, else the record whose
   `AudIdentifier` is the asset's `Identifier` attribute (or file name without its
   extension). An irn whose record has another AudIdentifier, or an identifier on two
@@ -80,6 +122,8 @@ the two directions don't undo each other, and a second run finds nothing to chan
   EMu column because a NetX value is empty, never creates NetX folders.
 - `setAssetAttributes` is sent the asset's current attributes with the changed ones
   replaced, which is right whether NetX replaces all attributes or merges (gap SYNC-2).
+- Attributes the DSS map names but NetX doesn't have (from `getAttributes`, read once
+  per run) are left out of every update and search, with one warning per run.
 - One record's error is that record's result; the run carries on. Conflicts and errors
   are logged as warnings, so `utils/run_report.py` counts them; `--report` writes every
   result (direction, action, irn, asset, file name, changes, message) to a CSV.
@@ -95,14 +139,17 @@ the two directions don't undo each other, and a second run finds nothing to chan
 
 ## Tests
 
-`tests/test_netx_emu_sync.py` (74 tests) runs offline in CI. It uses PR #99's sample EMu
+`tests/test_netx_emu_sync.py` (94 tests) runs offline in CI. It uses PR #99's sample EMu
 records and fake EMu client, plus a fake NetX that keeps assets in memory. It covers value
 conversion and the write-back allow-list, DSS fields from an API record, both directions
 (dry run, apply, idempotence, conflicts, missing records, import and re-import, one bad
-record not stopping the rest), the report, argument checks including the LIVE guard,
-both directions end to end through `cli.main`, and the old scripts' wrappers.
+record not stopping the rest), dates written either way, attributes NetX lacks, the
+NetX → EMu rule (newer, edited by a `Human` member, in EMu's time zone), the report,
+argument checks including the LIVE guard, both directions end to end through
+`cli.main`, and the old scripts' wrappers. `tests/test_netx_client.py` covers
+`NetXClient.get_attributes` and `get_groups_by_user`.
 
-Not tested: a run against the real TEST EMu or NetX (gap SYNC-1).
+Against the real TEST EMu and NetX, only dry runs have been tried (gap SYNC-1).
 
 ## Known gaps
 
@@ -110,9 +157,12 @@ Entries are marked in place when fixed: **RESOLVED in PR #…**, **PARTLY RESOLV
 **NOT A DEFECT**.
 
 ### SYNC-1 — Not yet run against TEST EMu and NetX
-Every test uses fakes built from the API documentation and PR #99's sample records. Before
-any `--apply`: run `emu-to-netx --irn <a few irns>` on TEST, compare the reported changes
-with what the nightly DSS set on those assets, then apply one record and check it in NetX.
+**PARTLY RESOLVED in PR #101 — every test used fakes, and the sync had never met the real
+APIs.** A dry run of `emu-to-netx` on TEST (2026-12-30) signed in to both, read four
+records (irns 888749, 534125, 1761704, 103733), matched each to its asset by file name and
+reported what it would change; that run found the defects in SYNC-15 and SYNC-16 and the
+questions in SYNC-19 and SYNC-20. Still to do before LIVE: `--apply` one TEST record and
+check it in NetX (which also settles SYNC-2, SYNC-3 and the date format in SYNC-15).
 
 ### SYNC-2 — `setAssetAttributes` replace-or-merge is undocumented
 NetX's documentation doesn't say whether attributes left out are kept or cleared, so the
@@ -185,3 +235,62 @@ before using `--media` on LIVE. Missing folders are an error, not created.
 `feature/netx-emu-sync` merges PR #99's branch, because the sync uses its EMu client and
 export builder. Merge PR #99 first, then rebase this branch onto `main`, so its pull
 request shows only the sync.
+
+### SYNC-15 — Dates were compared as text
+**PARTLY RESOLVED in PR #101 — NetX returns a DATE attribute as `11/26/2013`, the DSS
+value is `2013-11-26`, and the sync counted them as different, so every date attribute
+of every record would have been rewritten on every run.** `mapping.same_values` now
+compares dates as days. Still standing: the sync sends dates as the DSS writes them
+(`YYYY-MM-DD`). NetX's documentation asks for ISO dates only for an attribute's default
+value, so check that `setAssetAttributes` accepts them when applying one record on TEST
+(SYNC-1). TEST NetX's DATE attributes are `Date Created`, `Date Inserted in EMu`,
+`Date Modified in EMu` and `Embargoed Date`.
+
+### SYNC-16 — TEST NetX lacks attributes the DSS map names
+**PARTLY RESOLVED in PR #101 — the sync searched and set attributes NetX doesn't have:
+TEST NetX has no `IRN`, so the fallback search failed with "101 Invalid parameter" and
+every record without an asset became an `error`, and an update would have sent `IRN` and
+`Publish on Intranet` too.** The sync now reads NetX's attribute list once per run, leaves
+out what NetX lacks (one warning per run), and reports a record with no asset as
+`missing`. Still standing: compared with a sample LIVE asset, TEST NetX has no `IRN`,
+`Publish on Intranet`, `Workflow`, `Exhibit Object Weight` or `need_to_sync_to_emu`, so
+TEST can't match assets by IRN or test those attributes. A NetX administrator should add
+them on TEST.
+
+### SYNC-17 — NetX doesn't say who last edited an asset
+NetX → EMu should copy only edits made by members of the `Human` group, but NetX's
+JSON-RPC API has no field or method for an asset's last editor: `asset.base` has only
+dates, no history method exists (TEST NetX answers every guessed name as an unknown
+method), and the documented webhook payload has only `event` and `assetId`. File
+versions (`getVersionsByAsset`) name a `userId`, but only for file check-ins. So
+`netx-to-emu` copies nothing (each asset with differences is `skipped`) until a source is
+chosen and passed as `NetxToEmu(last_editor=...)`. Options: real webhook payloads
+(`getWebhookEventLogs` needs an Administrator token to check them), an attribute that a
+NetX workflow fills with the editor, or NetX support. The `Human` group lookup itself
+(`getGroupsByUser`) works on TEST.
+
+### SYNC-18 — EMu's time zone is a setting
+Whether NetX changed an asset after EMu changed the record compares NetX's `modDate`
+(UTC) with EMu's `AdmDateModified` + `AdmTimeModified`, which carry no time zone. They
+are read in `EMU_TIME_ZONE` (the example `.env` says `America/Chicago`), else this
+machine's. Confirm EMu's server time zone; a wrong one shifts the comparison by hours.
+
+### SYNC-19 — Values that differ only in order
+TEST NetX's `Catalog Numbers` for irn 103733 holds the same 11 numbers as the sync
+builds, in another order, so the record shows as a change. The NetX value probably came
+from the XML exports, which order them differently from PR #99's builder; once the
+nightly run uses the builder, the two should agree. If not, compare such lists without
+order.
+
+### SYNC-20 — Differences for a person to check before `--apply`
+The TEST dry run would also change values that may come from the export builder rather
+than from EMu edits: irn 103733 would lose `Related Geography` ("China, Shaanxi, Asia")
+and its `Related Object Catalogs` would go from "Anthropology" to "Asia (ASI)";
+`Citation` would start "Photographer:" or "Creator:" instead of "Courtesy of:"; irn
+1761704's `Resource Type` would go from "StillImage" to "Stillimage". Compare PR #99's
+builder output with the XML export for these records: a builder difference would also
+change NetX in the nightly run.
+
+### SYNC-21 — `parse_emu_to_dss` prints every irn (pre-existing)
+`prep_emu_xml.py` (line 28) prints each record's irn to the console, so a sync run's
+output and a GitLab job's log carry a bare line per record. Use `logging.debug`.
